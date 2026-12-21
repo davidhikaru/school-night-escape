@@ -63,6 +63,9 @@ const rotateHint = document.querySelector("#rotate-hint");
 const rotateHintDismiss = document.querySelector("#rotate-hint-dismiss");
 const installHint = document.querySelector("#install-hint");
 const playFullscreenHint = document.querySelector("#play-fullscreen-hint");
+const shareStoryButton = document.querySelector("#share-story-button");
+const shareLinkButton = document.querySelector("#share-link-button");
+const shareStatus = document.querySelector("#share-status");
 const audio = new AudioEngine();
 const exitPosition = { x: EXIT_TILE.x + 0.5, y: EXIT_TILE.y + 0.5 };
 function findWalkableApproach(tile) {
@@ -196,6 +199,9 @@ let rearFaceArmTimer = 0;
 let rearFace = null;
 const queuedStory = [];
 let schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+let exitDoorHintCooldown = 9;
+let exitDoorHintSpoken = false;
+let lastShareRun = null;
 let posterTextures = new Map();
 let posterByFace = new Map();
 let currentPoster = null;
@@ -2497,11 +2503,24 @@ function updateScareEffects(delta) {
   if (falseScareCooldown <= 0 && doorPositions.length) {
     const door = chooseDistantDoor();
     if (door) {
-      if (Math.random() < 0.4) audio.playDistantFurniture(door);
+      if (Math.random() < 0.28) audio.playDistantFurniture(door);
       else audio.playDoorRattle(door);
     }
     falseScareCooldown = GAME_CONFIG.doorRattleCooldownMin +
       Math.random() * (GAME_CONFIG.doorRattleCooldownMax - GAME_CONFIG.doorRattleCooldownMin);
+  }
+  exitDoorHintCooldown = Math.max(0, exitDoorHintCooldown - delta);
+  if (exitDoorHintCooldown <= 0) {
+    const exitDistance = Math.hypot(exitPosition.x - player.x, exitPosition.y - player.y);
+    if (exitDistance > 4.5) {
+      audio.playExitDoorCue(exitPosition);
+      if (!exitDoorHintSpoken) {
+        exitDoorHintSpoken = true;
+        queueNarration("exitDoor", "南邊有鐵門在晃。循著那聲走。", 0.35);
+      }
+    }
+    exitDoorHintCooldown = GAME_CONFIG.exitDoorHintCooldownMin +
+      Math.random() * (GAME_CONFIG.exitDoorHintCooldownMax - GAME_CONFIG.exitDoorHintCooldownMin);
   }
   if (phantomCooldown <= 0) triggerCornerPhantom();
   if (coldFlashCooldown <= 0) {
@@ -2776,8 +2795,153 @@ function showEndScreen(escaped) {
   record.textContent = bestText;
   fragment.append(record);
   endResults.replaceChildren(fragment);
+  lastShareRun = {
+    escaped,
+    elapsed: finalElapsed,
+    alarms: alarmCount,
+    posters: posterReadIds.size,
+    posterTotal: WALL_POSTERS.length,
+    grade: escaped ? grade : "留置中",
+    title: escaped ? "你離開了校舍" : "點名完畢"
+  };
+  shareStatus.textContent = "";
   endScreen.classList.remove("hidden");
   if (!escaped) safeVibrate(180);
+}
+
+function getShareUrl() {
+  return window.location.href.split("#")[0];
+}
+
+function setShareStatus(text) {
+  shareStatus.textContent = text;
+}
+
+function drawShareCard(run) {
+  const card = document.createElement("canvas");
+  card.width = 1080;
+  card.height = 1920;
+  const paint = card.getContext("2d");
+  paint.fillStyle = "#040504";
+  paint.fillRect(0, 0, card.width, card.height);
+  const glow = paint.createRadialGradient(540, 760, 40, 540, 860, 720);
+  glow.addColorStop(0, "#1c241c");
+  glow.addColorStop(1, "#040504");
+  paint.fillStyle = glow;
+  paint.fillRect(0, 0, card.width, card.height);
+  paint.fillStyle = "#c9382d";
+  paint.fillRect(96, 168, 18, 18);
+  paint.fillStyle = "#8c9389";
+  paint.font = "28px ui-monospace, Menlo, monospace";
+  paint.fillText("夜間值勤紀錄・00:17", 132, 186);
+  paint.fillStyle = "#c9cdc2";
+  paint.font = "120px 'Noto Serif TC', 'PMingLiU', serif";
+  paint.fillText("夜巡", 96, 360);
+  paint.fillStyle = "#aeb3a8";
+  paint.font = "42px 'Noto Serif TC', 'PMingLiU', serif";
+  paint.fillText("最後一堂自習", 96, 430);
+  paint.strokeStyle = "#6e746a";
+  paint.beginPath();
+  paint.moveTo(96, 478);
+  paint.lineTo(984, 478);
+  paint.stroke();
+  paint.fillStyle = "#dce8e2";
+  paint.font = "64px 'Noto Serif TC', 'PMingLiU', serif";
+  paint.fillText(run.title, 96, 590);
+  paint.fillStyle = "#c9cdc2";
+  paint.font = "36px ui-monospace, Menlo, monospace";
+  const rows = [
+    ["結果", run.escaped ? "逃脫南棟後門" : "被登記留置"],
+    ["耗時", `${run.elapsed.toFixed(1)} 秒`],
+    ["被驚動", `${run.alarms} 次`],
+    ["公告", `${run.posters} / ${run.posterTotal}`],
+    ["評價", run.grade]
+  ];
+  rows.forEach((row, index) => {
+    const y = 700 + index * 92;
+    paint.fillStyle = "#8c9389";
+    paint.fillText(row[0], 96, y);
+    paint.fillStyle = "#dce8e2";
+    paint.fillText(row[1], 360, y);
+  });
+  paint.fillStyle = "#8c9389";
+  paint.font = "30px ui-monospace, Menlo, monospace";
+  paint.fillText("找到南棟後門，別讓手電筒停在你身上。", 96, 1680);
+  paint.fillStyle = "#6e746a";
+  paint.fillText(getShareUrl().replace(/^https?:\/\//, ""), 96, 1748);
+  return card;
+}
+
+function canvasToBlob(card) {
+  return new Promise((resolve, reject) => {
+    card.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("無法產生分享圖片"));
+    }, "image/png");
+  });
+}
+
+function downloadShareCard(blob) {
+  const link = document.createElement("a");
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
+  link.download = "night-escape-story.png";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
+async function shareStoryCard() {
+  if (!lastShareRun) return;
+  const text = lastShareRun.escaped
+    ? `我在夜巡逃出校舍，耗時 ${lastShareRun.elapsed.toFixed(1)} 秒。`
+    : `我在夜巡撐了 ${lastShareRun.elapsed.toFixed(1)} 秒。`;
+  try {
+    const blob = await canvasToBlob(drawShareCard(lastShareRun));
+    const file = new File([blob], "night-escape-story.png", { type: "image/png" });
+    const payload = { title: "夜巡：最後一堂自習", text, files: [file] };
+    if (navigator.canShare?.(payload) && navigator.share) {
+      await navigator.share(payload);
+      setShareStatus("已打開分享選單，可選限時動態。");
+      return;
+    }
+    downloadShareCard(blob);
+    setShareStatus("已下載直式圖片，可上傳到限時動態。");
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      setShareStatus("已取消分享。");
+      return;
+    }
+    console.error("無法分享限時動態圖片：", error);
+    setShareStatus("分享失敗，請再試一次。");
+  }
+}
+
+async function shareGameLink() {
+  const url = getShareUrl();
+  const text = lastShareRun?.escaped
+    ? `我在夜巡逃出校舍，耗時 ${lastShareRun.elapsed.toFixed(1)} 秒。`
+    : "夜巡：最後一堂自習";
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: "夜巡：最後一堂自習", text, url });
+      setShareStatus("已打開分享選單。");
+      return;
+    }
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    setShareStatus("連結已複製。");
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      setShareStatus("已取消分享。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareStatus("連結已複製。");
+    } catch (clipboardError) {
+      console.error("無法分享連結：", clipboardError);
+      setShareStatus(url);
+    }
+  }
 }
 
 /* 結束門外過場，淡出音場後顯示結算資料 */
@@ -2863,6 +3027,8 @@ async function resetGameState() {
   rearFace = null;
   queuedStory.length = 0;
   schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+  exitDoorHintCooldown = 8 + Math.random() * 4;
+  exitDoorHintSpoken = false;
   posterReadIds = new Set();
   currentPoster = null;
   posterAimTimer = 0;
@@ -2914,6 +3080,7 @@ async function resetGameState() {
 function bindTouchControls() {
   joystickBase.addEventListener("pointerdown", (event) => {
     if (!running || paused || joystickPointer !== null) return;
+    retryPhoneFullscreen();
     event.preventDefault();
     joystickPointer = event.pointerId;
     pointerRoles.set(event.pointerId, "joystick");
@@ -2959,6 +3126,7 @@ function bindTouchControls() {
   shell.addEventListener("pointerdown", (event) => {
     if (!running || paused || pointerRoles.has(event.pointerId)) return;
     if (event.target.closest(".controls, .top-hud, .whisper, .screen-overlay, .skip-caught-button, .escape-screen, .poster-read-button, .poster-panel, .rotate-hint")) return;
+    retryPhoneFullscreen();
     if (lookPointer !== null) return;
     event.preventDefault();
     lookPointer = event.pointerId;
@@ -3069,13 +3237,18 @@ function setPaused(value) {
   }
 }
 
-/* 檢查標準與 WebKit 全螢幕 API；iPhone Safari 目前無法對一般元素全螢幕 */
+/* 檢查標準與 WebKit 全螢幕 API；iPhone 上的 Chrome 與 Safari 都無法對一般元素全螢幕 */
 function isFullscreenSupported() {
-  const requestSupported = typeof shell.requestFullscreen === "function" ||
+  const root = document.documentElement;
+  const requestSupported = typeof root.requestFullscreen === "function" ||
+    typeof root.webkitRequestFullscreen === "function" ||
+    typeof shell.requestFullscreen === "function" ||
     typeof shell.webkitRequestFullscreen === "function";
   if (!requestSupported) return false;
   if (document.fullscreenEnabled === false) return false;
-  if (typeof shell.requestFullscreen !== "function" && document.webkitFullscreenEnabled === false) {
+  if (typeof root.requestFullscreen !== "function" &&
+      typeof shell.requestFullscreen !== "function" &&
+      document.webkitFullscreenEnabled === false) {
     return false;
   }
   return true;
@@ -3084,6 +3257,11 @@ function isFullscreenSupported() {
 /* 取得標準或 WebKit 全螢幕元素 */
 function getFullscreenElement() {
   return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function isPageFullscreen() {
+  const current = getFullscreenElement();
+  return current === document.documentElement || current === document.body || current === shell;
 }
 
 /* 主畫面捷徑或獨立顯示模式已避開瀏覽器工具列 */
@@ -3128,7 +3306,7 @@ function hidePlayFullscreenHint() {
 }
 
 function showPlayFullscreenHint() {
-  if (isStandaloneDisplay() || isFullscreenSupported()) return;
+  if (isStandaloneDisplay() || isPageFullscreen()) return;
   playFullscreenHint.classList.remove("hidden");
   window.clearTimeout(playFullscreenHintTimer);
   playFullscreenHintTimer = window.setTimeout(hidePlayFullscreenHint, 7000);
@@ -3160,7 +3338,14 @@ function exitImmersiveFallback() {
   scheduleResizeCanvas();
 }
 
-function requestShellFullscreen() {
+function requestPageFullscreen() {
+  const root = document.documentElement;
+  if (typeof root.requestFullscreen === "function") {
+    return root.requestFullscreen({ navigationUI: "hide" });
+  }
+  if (typeof root.webkitRequestFullscreen === "function") {
+    return root.webkitRequestFullscreen();
+  }
   if (typeof shell.requestFullscreen === "function") {
     return shell.requestFullscreen({ navigationUI: "hide" });
   }
@@ -3168,6 +3353,13 @@ function requestShellFullscreen() {
     return shell.webkitRequestFullscreen();
   }
   return null;
+}
+
+/* Chrome 手機第一次請求若被吃掉，下一次觸控再補一次全螢幕 */
+function retryPhoneFullscreen() {
+  if (!isCoarsePointer() || isStandaloneDisplay() || isPageFullscreen()) return;
+  if (!isFullscreenSupported()) return;
+  tryEnterFullscreen();
 }
 
 /* 在使用者手勢期間同步請求全螢幕，失敗或不支援時改走替代模式 */
@@ -3178,13 +3370,13 @@ function tryEnterFullscreen() {
     scheduleResizeCanvas();
     return;
   }
-  if (getFullscreenElement() === shell) {
+  if (isPageFullscreen()) {
     lockLandscape();
     return;
   }
   if (isFullscreenSupported()) {
     try {
-      Promise.resolve(requestShellFullscreen()).then(() => {
+      Promise.resolve(requestPageFullscreen()).then(() => {
         lockLandscape();
         scheduleResizeCanvas();
         syncFullscreenButton();
@@ -3203,7 +3395,7 @@ function tryEnterFullscreen() {
 
 /* 切換全螢幕或替代鋪滿模式，退出時保留目前遊戲狀態 */
 function toggleFullscreen() {
-  if (getFullscreenElement() === shell) {
+  if (isPageFullscreen()) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (!exit) return;
     try { Promise.resolve(exit.call(document)).catch(() => {}); } catch {}
@@ -3219,7 +3411,7 @@ function toggleFullscreen() {
 }
 
 function isImmersiveActive() {
-  return getFullscreenElement() === shell || immersiveFallback || isStandaloneDisplay();
+  return isPageFullscreen() || immersiveFallback || isStandaloneDisplay();
 }
 
 /* 讓 HUD 圖示與實際全螢幕或替代鋪滿狀態保持一致 */
@@ -3446,6 +3638,14 @@ function initialize() {
     } catch (error) {
       console.error("無法恢復遊戲音效：", error);
     }
+  });
+  shareStoryButton.addEventListener("click", () => {
+    audio.playUiClick();
+    shareStoryCard();
+  });
+  shareLinkButton.addEventListener("click", () => {
+    audio.playUiClick();
+    shareGameLink();
   });
   requestAnimationFrame(gameLoop);
 }

@@ -896,6 +896,28 @@ html.immersive-play .game-shell {
   letter-spacing: .04em;
 }
 
+.share-actions {
+  display: grid;
+  gap: 10px;
+  max-width: 440px;
+  margin: 0 0 10px;
+}
+
+.share-actions .start-button,
+.share-actions .text-button {
+  width: 100%;
+}
+
+.share-status {
+  min-height: 16px;
+  max-width: 440px;
+  margin: 0 0 16px;
+  color: #8c9389;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .end-results {
   display: grid;
   grid-template-columns: minmax(112px, .7fr) minmax(0, 1.3fr);

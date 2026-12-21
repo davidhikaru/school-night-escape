@@ -55,7 +55,7 @@
     </header>
 
     <p id="whisper" class="whisper" aria-live="polite"></p>
-    <p id="play-fullscreen-hint" class="play-fullscreen-hint hidden" role="status">此瀏覽器無法隱藏工具列。點分享 → 加入主畫面，即可全螢幕遊玩。</p>
+    <p id="play-fullscreen-hint" class="play-fullscreen-hint hidden" role="status">Chrome 手機請再點一次畫面進入全螢幕。若仍看得到網址列，可用選單將遊戲加到主畫面。</p>
 
     <div id="reticle" class="reticle" aria-hidden="true">
       <i></i><i></i><i></i><i></i>
@@ -138,6 +138,11 @@
         <h2 id="end-title">點名完畢</h2>
         <p id="end-message" class="end-message">巡邏紀錄已歸檔。</p>
         <div id="end-results" class="end-results"></div>
+        <div class="share-actions">
+          <button id="share-story-button" class="start-button" type="button">分享到限時動態</button>
+          <button id="share-link-button" class="text-button" type="button">分享連結</button>
+        </div>
+        <p id="share-status" class="share-status" aria-live="polite"></p>
         <button id="restart-button" class="start-button" type="button">再挑戰一次</button>
       </div>
     </section>

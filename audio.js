@@ -543,7 +543,7 @@ export class AudioEngine {
     for (const item of pending) this.playSchoolBell(item.variant, Math.max(0.04, item.delay));
   }
 
-  /* 以全校 PA 匯流排播放四音鐘聲，不受玩家到喇叭的距離影響 */
+  /* 以失諧、下滑與不協和泛音播放全校鐘聲，保留廣播距離感 */
   playSchoolBell(variant = "single", delay = 0) {
     if (this.muted || !Number.isFinite(delay) || delay < 0) return;
     if (!this.context || this.context.state !== "running") {
@@ -551,52 +551,100 @@ export class AudioEngine {
       return;
     }
     const patterns = new Map([
-      ["opening", [[659, 0, 0.9], [523, 0.42, 0.95], [587, 0.86, 0.9], [392, 1.28, 1.24]]],
-      ["single", [[659, 0, 1.75]]],
-      ["warning", [[784, 0, 0.82], [523, 0.5, 1.25]]],
-      ["nearExit", [[392, 0, 1.2], [523, 0.72, 1.5]]]
+      ["opening", [[311, 0, 1.15], [329.6, 0.38, 1.2], [233, 0.92, 1.35], [155.5, 1.48, 1.7]]],
+      ["single", [[277.2, 0, 2.15]]],
+      ["warning", [[370, 0, 1.05], [261.6, 0.46, 1.55], [185, 1.02, 1.7]]],
+      ["nearExit", [[196, 0, 1.55], [207.7, 0.58, 1.85]]]
     ]);
     const notes = patterns.get(variant) || patterns.get("single");
     const now = this.context.currentTime + delay;
     const output = this.paSource;
-    this.playImpact(output, 170, 0.045, 0.06, delay, "square");
-    this.playFilteredNoise(output, 1650, 0.038, 0.17, "bandpass", delay + 0.02);
+    const strikeScale = this.reducedScares ? 0.62 : 1;
+    const bend = this.reducedScares ? 0.985 : 0.93;
+    this.playImpact(output, 92, 0.07 * strikeScale, 0.11, delay, "triangle");
+    this.playFilteredNoise(output, 980, 0.045 * strikeScale, 0.22, "bandpass", delay + 0.015);
+    this.playBellDrone(now, this.reducedScares ? 1.4 : 2.3, strikeScale);
 
     for (const [fundamental, offset, duration] of notes) {
       const start = now + offset;
-      const strikeScale = this.reducedScares ? 0.7 : 1;
-      for (const [ratio, level] of [[1, 0.11], [2, 0.062], [2.76, 0.036], [4.07, 0.021]]) {
+      const partials = this.reducedScares
+        ? [[1, 0.1], [1.414, 0.04], [2.02, 0.028]]
+        : [[1, 0.12], [1.414, 0.055], [2.13, 0.04], [2.76, 0.03], [5.07, 0.016]];
+      for (const [ratio, level] of partials) {
         const tone = this.context.createOscillator();
+        const beat = this.context.createOscillator();
         const band = this.context.createBiquadFilter();
         const envelope = this.context.createGain();
+        const beatGain = this.context.createGain();
         tone.type = "sine";
+        beat.type = "sine";
         tone.frequency.setValueAtTime(fundamental * ratio, start);
         tone.frequency.exponentialRampToValueAtTime(
-          Math.max(50, fundamental * ratio * 0.996),
+          Math.max(42, fundamental * ratio * bend),
           start + duration
         );
-        tone.detune.value = (Math.random() - 0.5) * 2;
+        beat.frequency.setValueAtTime(fundamental * ratio * (this.reducedScares ? 1.006 : 1.018), start);
+        beat.frequency.exponentialRampToValueAtTime(
+          Math.max(42, fundamental * ratio * bend * 0.992),
+          start + duration
+        );
+        tone.detune.value = (Math.random() - 0.5) * (this.reducedScares ? 6 : 18);
+        beat.detune.value = (Math.random() - 0.5) * (this.reducedScares ? 8 : 27);
         band.type = "bandpass";
-        band.frequency.value = Math.max(320, Math.min(2600, fundamental * ratio * 1.18));
-        band.Q.value = 0.72;
+        band.frequency.value = Math.max(180, Math.min(2400, fundamental * ratio * 1.08));
+        band.Q.value = 1.15;
         envelope.gain.setValueAtTime(0.0001, start);
-        envelope.gain.linearRampToValueAtTime(level * strikeScale, start + 0.018);
-        const stopAt = start + duration + 0.08;
-        const fadeAt = Math.max(start + 0.16, stopAt - 0.24);
-        envelope.gain.setTargetAtTime(0.0001, fadeAt, Math.max(0.035, duration * 0.3));
+        envelope.gain.linearRampToValueAtTime(level * strikeScale, start + 0.02);
+        beatGain.gain.value = this.reducedScares ? 0.28 : 0.46;
+        const stopAt = start + duration + 0.12;
+        const fadeAt = Math.max(start + 0.18, stopAt - 0.32);
+        envelope.gain.setTargetAtTime(0.0001, fadeAt, Math.max(0.04, duration * 0.34));
         envelope.gain.setValueAtTime(0.0001, stopAt - 0.02);
         tone.connect(band);
+        beat.connect(beatGain);
+        beatGain.connect(band);
         band.connect(envelope);
         envelope.connect(this.broadcastSaturator);
         tone.start(start);
+        beat.start(start);
         tone.stop(stopAt);
+        beat.stop(stopAt);
         tone.onended = () => {
           tone.disconnect();
+          beat.disconnect();
+          beatGain.disconnect();
           band.disconnect();
           envelope.disconnect();
         };
       }
     }
+  }
+
+  /* 鐘聲底下墊一層緩慢下滑的低鳴，讓報時聽起來不對勁 */
+  playBellDrone(start, duration, strikeScale) {
+    if (!this.context || this.context.state !== "running") return;
+    const drone = this.context.createOscillator();
+    const filter = this.context.createBiquadFilter();
+    const gain = this.context.createGain();
+    drone.type = "sawtooth";
+    drone.frequency.setValueAtTime(this.reducedScares ? 62 : 54, start);
+    drone.frequency.exponentialRampToValueAtTime(this.reducedScares ? 49 : 41, start + duration);
+    filter.type = "lowpass";
+    filter.frequency.value = this.reducedScares ? 140 : 180;
+    filter.Q.value = 0.8;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(0.028 * strikeScale, start + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    drone.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.broadcastSaturator);
+    drone.start(start);
+    drone.stop(start + duration + 0.04);
+    drone.onended = () => {
+      drone.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
   }
 
   /* 播放字幕頻道或教官定位訊號，包含啵聲、載波、靜電與斷訊 */
@@ -715,12 +763,29 @@ export class AudioEngine {
     }
   }
 
-  /* 在地圖最近的木門旁製造短促悶響 */
+  /* 在地圖木門旁製造門板撞擊、鎖舌與短促吱呀 */
   playDoorRattle(position) {
     if (!this.context || this.context.state !== "running") return;
     this.setPosition(this.cueSource, position.x, position.y, 1.25, this.context.currentTime);
-    this.playImpact(this.cueSource, 96, 0.12, 0.16, 0, "triangle");
-    this.playFilteredNoise(this.cueSource, 630, 0.055, 0.1, "lowpass", 0.025);
+    this.playImpact(this.cueSource, 74, 0.16, 0.22, 0, "triangle");
+    this.playFilteredNoise(this.cueSource, 420, 0.07, 0.18, "lowpass", 0.02);
+    this.playImpact(this.cueSource, 186, 0.055, 0.08, 0.08, "square");
+    this.playFilteredNoise(this.cueSource, 910 + Math.random() * 160, 0.04, 0.16, "bandpass", 0.11);
+    if (Math.random() < 0.55) {
+      this.playImpact(this.cueSource, 68, 0.09, 0.14, 0.22, "triangle");
+    }
+  }
+
+  /* 從南棟後門傳來鐵門晃動與門閂聲，作為可循聲前進的方向提示 */
+  playExitDoorCue(position) {
+    if (!this.context || this.context.state !== "running" || !position) return;
+    this.setPosition(this.cueSource, position.x, position.y, 1.15, this.context.currentTime);
+    this.playImpact(this.cueSource, 58, 0.18, 0.34, 0, "triangle");
+    this.playFilteredNoise(this.cueSource, 280, 0.08, 0.28, "lowpass", 0.03);
+    this.playImpact(this.cueSource, 142, 0.07, 0.12, 0.16, "square");
+    this.playFilteredNoise(this.cueSource, 1680, 0.035, 0.2, "bandpass", 0.18);
+    this.playImpact(this.cueSource, 49, 0.12, 0.26, 0.38, "triangle");
+    this.playFilteredNoise(this.cueSource, 740, 0.03, 0.22, "bandpass", 0.42);
   }
 
   /* 在玩家後方模擬空教室桌椅拖動或鐵捲門輕晃 */
