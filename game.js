@@ -39,6 +39,10 @@ const skipEscapeButton = document.querySelector("#skip-escape-button");
 const skipCaughtButton = document.querySelector("#skip-caught-button");
 const escapeCaption = document.querySelector("#escape-caption");
 const objectiveHud = document.querySelector("#objective-hud");
+const guideHud = document.querySelector("#guide-hud");
+const guideArrow = document.querySelector("#guide-arrow");
+const guideText = document.querySelector("#guide-text");
+const scarePrompt = document.querySelector("#scare-prompt");
 const timecode = document.querySelector("#timecode");
 const endResults = document.querySelector("#end-results");
 const openingRecord = document.querySelector("#opening-record");
@@ -205,6 +209,15 @@ let schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
 let exitDoorHintCooldown = 9;
 let exitDoorHintSpoken = false;
 let lastShareRun = null;
+let lastGuideKey = "";
+let lookBackArmed = false;
+let lookBackTimer = 0;
+let lookBackCooldown = 14;
+let farthestSouth = 7.5;
+let guideHintCooldown = 18;
+let reachedCourtyard = false;
+let reachedSouthWing = false;
+let reachedExitHall = false;
 let posterTextures = new Map();
 let posterByFace = new Map();
 let currentPoster = null;
@@ -258,7 +271,7 @@ function safeVibrate(pattern) {
 for (let index = 0; index < fogLut.length; index += 1) {
   const distance = index / 64;
   fogLut[index] = GAME_CONFIG.fogStrength * Math.exp(-distance * GAME_CONFIG.fogFalloff);
-  exitGlowLut[index] = 0.035 * Math.exp(-distance * 1.6);
+  exitGlowLut[index] = 0.09 * Math.exp(-distance * 1.15);
 }
 
 /* 將 RGBA 色彩封裝成像素字，供 ImageData 快速寫入 */
@@ -1878,8 +1891,8 @@ function drawJumpscareOverlay() {
       : 1;
   if (fade <= 0) return;
   const sprite = rearFaceSprites[scare.kind];
-  const slam = 0.42 + progress * (reduced ? 0.38 : 0.78);
-  const faceWidth = Math.min(viewportWidth, viewportHeight) * slam * (reduced ? 0.92 : 1.18);
+  const slam = 0.5 + progress * (reduced ? 0.42 : 0.92);
+  const faceWidth = Math.min(viewportWidth, viewportHeight) * slam * (reduced ? 0.96 : 1.28);
   const faceHeight = faceWidth * 1.08;
   const jitter = reduced ? 0 : Math.sin(visualTime * 170) * (4 + progress * 7);
   const centerX = viewportWidth * 0.5 + jitter;
@@ -2233,6 +2246,28 @@ function updateHUD() {
     timecode.textContent = nextTimecode;
     lastHudTimecode = nextTimecode;
   }
+  updateExitGuide();
+}
+
+/* 以出口方位與目前樓層更新箭頭，避免大地圖裡迷路 */
+function updateExitGuide() {
+  const dx = exitPosition.x - player.x;
+  const dy = exitPosition.y - player.y;
+  const distance = Math.hypot(dx, dy);
+  const angle = Math.atan2(dy, dx);
+  const relative = Math.atan2(Math.sin(angle - player.yaw), Math.cos(angle - player.yaw));
+  const zone = player.y >= 32 ? "後門通道" : player.y >= 25 ? "南棟" : player.y >= 10 ? "中庭" : "北棟";
+  const heading = Math.abs(relative) < 0.45
+    ? "前方"
+    : relative > 0 ? "右側" : "左側";
+  const nextGuide = `${zone}・出口在${heading}・${Math.round(distance)}步`;
+  if (nextGuide !== lastGuideKey) {
+    guideText.textContent = nextGuide;
+    objectiveHud.textContent = `目標：南棟後門・${zone}`;
+    lastGuideKey = nextGuide;
+  }
+  guideArrow.style.setProperty("--guide-turn", `${relative}rad`);
+  guideHud.classList.toggle("near-exit", distance < 6);
 }
 
 /* 重設 HUD 快取，讓下一幀依目前狀態重新寫入畫面 */
@@ -2245,6 +2280,7 @@ function resetHudCache() {
   lastHudCrouching = null;
   lastHudTimecode = "";
   lastDangerKey = "";
+  lastGuideKey = "";
 }
 
 /* 以冷白閃光短暫照亮空走廊，再讓暗適應視野進一步收縮 */
@@ -2513,11 +2549,7 @@ function updateRearFace(delta) {
   if (!rearFaceArmed && tension >= GAME_CONFIG.rearFaceArmTension && rearFaceCooldown <= 0) {
     rearFaceArmed = true;
     rearFaceArmTimer = GAME_CONFIG.rearFaceArmDuration;
-    if (Math.random() < 0.2) {
-      queueNarration("turnBait", "……別回頭。", 0.32);
-    } else {
-      audio.playEchoFootstep(playerRearPosition(1.4 + Math.random() * 0.6));
-    }
+    armLookBackScare();
   }
 
   if (rearFaceArmed) {
@@ -2551,14 +2583,92 @@ function updateRearFace(delta) {
 
   rearFaceArmed = false;
   rearFaceCooldown = randomBetween(GAME_CONFIG.rearFaceCooldownMin, GAME_CONFIG.rearFaceCooldownMax);
+  hideScarePrompt();
+  lookBackArmed = false;
   triggerJumpscare(Math.random() < 0.5 ? "student" : "instructor");
+}
+
+function showScarePrompt(text) {
+  scarePrompt.textContent = text;
+  scarePrompt.classList.remove("hidden");
+}
+
+function hideScarePrompt() {
+  scarePrompt.classList.add("hidden");
+}
+
+/* 先用文字逼玩家決定要不要回頭，回頭就給視覺突襲 */
+function armLookBackScare() {
+  if (lookBackArmed || lookBackCooldown > 0) return;
+  lookBackArmed = true;
+  lookBackTimer = 6.5;
+  showScarePrompt("別回頭");
+  showWhisper("身後有腳步聲。別回頭。", 3.2);
+  audio.playEchoFootstep(playerRearPosition(1.3 + Math.random() * 0.5));
+}
+
+function updateLookBackScare(delta) {
+  lookBackCooldown = Math.max(0, lookBackCooldown - delta);
+  if (!lookBackArmed) {
+    if (lookBackCooldown <= 0 && elapsed > 12 && !jumpscare &&
+        caughtSequenceTimer < 0 && escapeSequenceTimer < 0) {
+      armLookBackScare();
+    }
+    return;
+  }
+  lookBackTimer = Math.max(0, lookBackTimer - delta);
+  if (recentTurnAccum >= GAME_CONFIG.rearFaceTurnThreshold * 0.72) {
+    lookBackArmed = false;
+    lookBackCooldown = 26 + Math.random() * 10;
+    hideScarePrompt();
+    recentTurnSamples.length = 0;
+    recentTurnAccum = 0;
+    triggerJumpscare(Math.random() < 0.45 ? "student" : "instructor");
+    return;
+  }
+  if (lookBackTimer <= 0) {
+    lookBackArmed = false;
+    lookBackCooldown = 22 + Math.random() * 8;
+    hideScarePrompt();
+    showWhisper("……還好你沒有回頭。", 2.6);
+  }
+}
+
+/* 依樓層與停留時間補方向提示，讓玩家知道該往南找後門 */
+function updateExitHints(delta) {
+  farthestSouth = Math.max(farthestSouth, player.y);
+  guideHintCooldown = Math.max(0, guideHintCooldown - delta);
+  if (!reachedCourtyard && player.y >= 10) {
+    reachedCourtyard = true;
+    queueNarration("guideCourt", "離開北棟了。穿過中庭，繼續往南。", 0.2);
+  }
+  if (!reachedSouthWing && player.y >= 25) {
+    reachedSouthWing = true;
+    queueNarration("guideSouth", "到南棟了。後門在這層走廊盡頭。", 0.2);
+  }
+  if (!reachedExitHall && player.y >= 32) {
+    reachedExitHall = true;
+    queueNarration("guideExit", "綠色出口燈就在前面。靠近南棟後門就能離開。", 0.2);
+  }
+  if (guideHintCooldown <= 0 && player.y < 31) {
+    queueNarration(
+      "guideNudge",
+      farthestSouth < 12
+        ? "別在北棟繞圈。南棟後門在整棟樓的最南邊。"
+        : "跟著左上角的綠箭頭走，出口在南方。",
+      0.15
+    );
+    guideHintCooldown = 28 + Math.random() * 8;
+  }
 }
 
 /* 在主迴圈統一調度張力、錯覺與低頻率環境事件 */
 function updateScareEffects(delta) {
   if (!running || paused || escapeSequenceTimer >= 0 || caughtSequenceTimer >= 0) return;
   updateTension(delta);
+  updateLookBackScare(delta);
   updateRearFace(delta);
+  updateExitHints(delta);
   updateJumpscare(delta);
   tryDoorwayJumpscare();
   schoolBellCooldown = Math.max(0, schoolBellCooldown - delta);
@@ -3144,6 +3254,16 @@ async function resetGameState() {
   schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
   exitDoorHintCooldown = 8 + Math.random() * 4;
   exitDoorHintSpoken = false;
+  lastGuideKey = "";
+  lookBackArmed = false;
+  lookBackTimer = 0;
+  lookBackCooldown = 14;
+  farthestSouth = player.y;
+  guideHintCooldown = 16;
+  reachedCourtyard = false;
+  reachedSouthWing = false;
+  reachedExitHall = false;
+  hideScarePrompt();
   posterReadIds = new Set();
   currentPoster = null;
   posterAimTimer = 0;
@@ -3189,6 +3309,7 @@ async function resetGameState() {
   updateHUD();
   audio.playSchoolBell("opening", 0.6);
   queueNarration("intro", "00:17。晚自習早該散場了，隔壁座位的書包卻還掛在椅背上。", 3.2);
+  queueNarration("guideStart", "南棟後門在最南邊。跟著左上角的綠箭頭走。", 8.4);
 }
 
 /* 註冊以 pointerId 分流的搖桿、視角拖曳與蹲伏按鈕 */
@@ -3336,6 +3457,8 @@ function setPaused(value) {
     rearFace = null;
     rearFaceArmed = false;
     jumpscare = null;
+    hideScarePrompt();
+    lookBackArmed = false;
     keys.clear();
     joystickInput = { x: 0, y: 0 };
     joystickPointer = null;

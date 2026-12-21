@@ -1145,6 +1145,52 @@ html.immersive-play .game-shell {
   line-height: 1.2;
 }
 
+.guide-hud {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  color: #d5dccf;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+
+.guide-hud.near-exit {
+  color: #52e081;
+}
+
+.guide-arrow {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 11px solid #52e081;
+  transform: rotate(var(--guide-turn, 0rad));
+  transform-origin: 50% 60%;
+  filter: drop-shadow(0 0 4px #52e08188);
+}
+
+.scare-prompt {
+  position: absolute;
+  z-index: 6;
+  top: 38%;
+  right: 16px;
+  left: 16px;
+  margin: 0;
+  color: #f0e2c8;
+  font-family: var(--serif);
+  font-size: clamp(28px, 8vw, 46px);
+  letter-spacing: .28em;
+  text-align: center;
+  text-shadow: 0 0 18px #000, 0 2px 10px #000;
+  pointer-events: none;
+}
+
+.scare-prompt.hidden {
+  display: none;
+}
+
 .fullscreen-enter,
 .fullscreen-exit { display: none; }
 #fullscreen-button[aria-pressed="false"] .fullscreen-enter { display: block; }

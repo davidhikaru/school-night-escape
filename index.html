@@ -30,6 +30,10 @@
           <time id="timecode" class="timecode">00:17:00</time>
         </div>
         <div id="objective-hud" class="objective-hud">目標：尋找南棟後門</div>
+        <div id="guide-hud" class="guide-hud" aria-live="polite">
+          <i id="guide-arrow" class="guide-arrow" aria-hidden="true"></i>
+          <span id="guide-text">往南・南棟後門</span>
+        </div>
       </div>
       <div class="hud-actions">
         <button id="mute-button" class="hud-icon-button" type="button" aria-label="靜音" aria-pressed="false">
@@ -55,6 +59,7 @@
     </header>
 
     <p id="whisper" class="whisper" aria-live="polite"></p>
+    <p id="scare-prompt" class="scare-prompt hidden" role="status">別回頭</p>
     <p id="play-fullscreen-hint" class="play-fullscreen-hint hidden" role="status">Chrome 手機請再點一次畫面進入全螢幕。若仍看得到網址列，可用選單將遊戲加到主畫面。</p>
 
     <div id="reticle" class="reticle" aria-hidden="true">
