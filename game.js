@@ -230,6 +230,7 @@ let mapBellPlayed = false;
 let resizeTimeout = 0;
 let immersiveFallback = false;
 let playFullscreenHintTimer = 0;
+let phoneFullscreenWatch = 0;
 let grainTile = null;
 let needsRedraw = true;
 let lastHudBars = -1;
@@ -871,135 +872,304 @@ function createGuardSprites() {
   };
 }
 
-/* 合成近距離驚嚇用的蒼白臉孔，保留空洞眼窩與張開的嘴 */
+/* 合成近距離驚嚇用的蒼白臉孔，補上五官、牙齒與皮膚層次 */
 function createRearFaceSprites() {
   const createFace = (instructor) => {
     const canvas = document.createElement("canvas");
-    canvas.width = 384;
-    canvas.height = 384;
+    canvas.width = 512;
+    canvas.height = 512;
     const drawing = canvas.getContext("2d");
-    drawing.translate(192, 192);
-    drawing.rotate(instructor ? -0.025 : 0.075);
-    const halo = drawing.createRadialGradient(-34, -72, 15, 0, 0, 230);
-    halo.addColorStop(0, "#d5d8d0");
-    halo.addColorStop(0.28, "#8b9188");
-    halo.addColorStop(0.68, "#2a302b");
-    halo.addColorStop(1, "#070907");
-    drawing.fillStyle = halo;
-    drawing.beginPath();
-    drawing.moveTo(-137, -130);
-    drawing.bezierCurveTo(-111, -181, -51, -193, 13, -178);
-    drawing.bezierCurveTo(107, -175, 150, -101, 143, -13);
-    drawing.bezierCurveTo(137, 69, 119, 153, 66, 185);
-    drawing.bezierCurveTo(13, 216, -84, 190, -120, 122);
-    drawing.bezierCurveTo(-157, 55, -171, -65, -137, -130);
-    drawing.fill();
+    drawing.translate(256, 262);
+    drawing.rotate(instructor ? -0.02 : 0.04);
 
-    const cheek = drawing.createRadialGradient(-39, 8, 8, -20, 14, 146);
-    cheek.addColorStop(0, "rgba(210,216,207,.34)");
-    cheek.addColorStop(0.38, "rgba(140,148,138,.12)");
-    cheek.addColorStop(1, "rgba(0,0,0,.42)");
-    drawing.fillStyle = cheek;
+    const neck = drawing.createLinearGradient(-8, 120, 10, 236);
+    neck.addColorStop(0, "#9a9386");
+    neck.addColorStop(0.5, "#4a463e");
+    neck.addColorStop(1, "#10110f");
+    drawing.fillStyle = neck;
     drawing.beginPath();
-    drawing.moveTo(-126, -83);
-    drawing.bezierCurveTo(-79, -111, 28, -117, 124, -62);
-    drawing.lineTo(105, 106);
-    drawing.bezierCurveTo(36, 164, -57, 150, -119, 87);
+    drawing.moveTo(-38, 132);
+    drawing.quadraticCurveTo(-34, 186, -54, 232);
+    drawing.lineTo(62, 232);
+    drawing.quadraticCurveTo(40, 184, 44, 130);
     drawing.closePath();
     drawing.fill();
 
-    if (instructor) {
-      const hat = drawing.createLinearGradient(0, -210, 0, -94);
-      hat.addColorStop(0, "#495148");
-      hat.addColorStop(0.42, "#1b211c");
-      hat.addColorStop(1, "#080b09");
+    drawing.fillStyle = instructor ? "#171c18" : "#241f1b";
+    drawing.beginPath();
+    drawing.moveTo(-86, 172);
+    drawing.quadraticCurveTo(-8, 206, 92, 174);
+    drawing.lineTo(124, 240);
+    drawing.lineTo(-122, 240);
+    drawing.closePath();
+    drawing.fill();
+
+    const skull = drawing.createRadialGradient(-22, -86, 16, 6, -4, 214);
+    skull.addColorStop(0, instructor ? "#c8c2b4" : "#d0cabb");
+    skull.addColorStop(0.28, instructor ? "#8d8a7c" : "#979384");
+    skull.addColorStop(0.62, "#454840");
+    skull.addColorStop(1, "#0c0e0c");
+    drawing.fillStyle = skull;
+    drawing.beginPath();
+    drawing.moveTo(-108, -70);
+    drawing.bezierCurveTo(-118, -156, -58, -206, 6, -202);
+    drawing.bezierCurveTo(78, -206, 126, -148, 120, -58);
+    drawing.bezierCurveTo(124, 16, 112, 82, 74, 128);
+    drawing.bezierCurveTo(40, 166, -22, 174, -64, 140);
+    drawing.bezierCurveTo(-108, 102, -122, 10, -108, -70);
+    drawing.fill();
+
+    const browShade = drawing.createLinearGradient(0, -92, 0, -18);
+    browShade.addColorStop(0, "rgba(18,16,14,.08)");
+    browShade.addColorStop(1, "rgba(18,16,14,.42)");
+    drawing.fillStyle = browShade;
+    drawing.beginPath();
+    drawing.ellipse(0, -48, 96, 42, 0, 0, Math.PI * 2);
+    drawing.fill();
+
+    drawing.fillStyle = "rgba(48,32,28,.26)";
+    drawing.beginPath();
+    drawing.ellipse(-58, 42, 24, 40, -0.28, 0, Math.PI * 2);
+    drawing.ellipse(62, 46, 22, 38, 0.26, 0, Math.PI * 2);
+    drawing.fill();
+
+    if (!instructor) {
+      drawing.fillStyle = "#1a1613";
+      drawing.beginPath();
+      drawing.moveTo(-122, -36);
+      drawing.bezierCurveTo(-140, -160, -74, -218, 4, -214);
+      drawing.bezierCurveTo(88, -218, 138, -150, 126, -30);
+      drawing.quadraticCurveTo(92, -78, 24, -86);
+      drawing.quadraticCurveTo(-46, -80, -122, -36);
+      drawing.fill();
+      drawing.fillStyle = "#241e1a";
+      drawing.beginPath();
+      drawing.moveTo(-110, -78);
+      drawing.quadraticCurveTo(-36, -122, 42, -108);
+      drawing.quadraticCurveTo(6, -84, -34, -74);
+      drawing.quadraticCurveTo(-82, -68, -110, -78);
+      drawing.fill();
+      drawing.strokeStyle = "rgba(36,30,26,.55)";
+      drawing.lineWidth = 1.6;
+      for (let strand = 0; strand < 14; strand += 1) {
+        const startX = -88 + strand * 13;
+        drawing.beginPath();
+        drawing.moveTo(startX, -168);
+        drawing.quadraticCurveTo(startX - 10, -132, startX + ((strand % 3) - 1) * 7, -100);
+        drawing.stroke();
+      }
+      drawing.fillStyle = "#12100e";
+      drawing.beginPath();
+      drawing.moveTo(-114, -54);
+      drawing.quadraticCurveTo(-140, 22, -106, 108);
+      drawing.quadraticCurveTo(-88, 20, -102, -44);
+      drawing.fill();
+      drawing.beginPath();
+      drawing.moveTo(116, -46);
+      drawing.quadraticCurveTo(142, 28, 104, 114);
+      drawing.quadraticCurveTo(90, 24, 106, -38);
+      drawing.fill();
+    } else {
+      drawing.fillStyle = "#2c2822";
+      drawing.beginPath();
+      drawing.ellipse(-104, -86, 16, 30, -0.35, 0, Math.PI * 2);
+      drawing.ellipse(110, -80, 15, 28, 0.32, 0, Math.PI * 2);
+      drawing.fill();
+      const hat = drawing.createLinearGradient(0, -232, 0, -112);
+      hat.addColorStop(0, "#3f4740");
+      hat.addColorStop(0.45, "#1a201b");
+      hat.addColorStop(1, "#090b09");
       drawing.fillStyle = hat;
       drawing.beginPath();
-      drawing.moveTo(-160, -115);
-      drawing.bezierCurveTo(-143, -213, -82, -231, 0, -226);
-      drawing.bezierCurveTo(86, -230, 148, -199, 161, -116);
-      drawing.quadraticCurveTo(0, -147, -160, -115);
+      drawing.moveTo(-128, -112);
+      drawing.bezierCurveTo(-120, -206, -64, -230, 4, -226);
+      drawing.bezierCurveTo(76, -228, 132, -190, 136, -110);
+      drawing.quadraticCurveTo(6, -142, -128, -112);
       drawing.fill();
-      drawing.strokeStyle = "rgba(210,220,207,.34)";
-      drawing.lineWidth = 4;
+      drawing.fillStyle = "#0b0e0c";
       drawing.beginPath();
-      drawing.moveTo(-161, -115);
-      drawing.quadraticCurveTo(0, -151, 161, -116);
-      drawing.stroke();
-      drawing.fillStyle = "rgba(218,227,217,.46)";
+      drawing.ellipse(4, -108, 148, 18, 0.015, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "rgba(8,10,8,.45)";
       drawing.beginPath();
-      drawing.arc(0, -165, 9, 0, Math.PI * 2);
+      drawing.ellipse(2, -86, 118, 28, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "#b9a45c";
+      drawing.beginPath();
+      drawing.arc(2, -172, 9, 0, Math.PI * 2);
       drawing.fill();
     }
 
-    for (const [x, y, scale] of [[-62, -28, 1], [54, -20, 0.86]]) {
-      const socket = drawing.createRadialGradient(x, y, 2, x, y, 64);
-      socket.addColorStop(0, "#000000");
-      socket.addColorStop(0.55, "#070908");
-      socket.addColorStop(1, "rgba(9,12,10,0)");
+    drawing.strokeStyle = instructor ? "rgba(42,36,30,.78)" : "rgba(34,28,24,.7)";
+    drawing.lineWidth = instructor ? 5.5 : 4.2;
+    drawing.lineCap = "round";
+    drawing.beginPath();
+    drawing.moveTo(-88, -52);
+    drawing.quadraticCurveTo(-56, instructor ? -70 : -64, -24, -50);
+    drawing.moveTo(26, -46);
+    drawing.quadraticCurveTo(60, instructor ? -66 : -60, 92, -42);
+    drawing.stroke();
+
+    const drawEye = (x, y, scale, tilt) => {
+      drawing.save();
+      drawing.translate(x, y);
+      drawing.rotate(tilt);
+      const socket = drawing.createRadialGradient(0, 2, 3, 0, 4, 42 * scale);
+      socket.addColorStop(0, "rgba(4,3,3,.96)");
+      socket.addColorStop(0.62, "rgba(12,10,9,.7)");
+      socket.addColorStop(1, "rgba(12,10,9,0)");
       drawing.fillStyle = socket;
       drawing.beginPath();
-      drawing.ellipse(x, y, 64, 46, x < 0 ? -0.08 : 0.1, 0, Math.PI * 2);
+      drawing.ellipse(0, 3, 40 * scale, 26 * scale, 0, 0, Math.PI * 2);
       drawing.fill();
-      drawing.fillStyle = "#e8efe8";
-      drawing.globalAlpha = 0.9;
-      drawing.beginPath();
-      drawing.ellipse(x + (x < 0 ? 6 : -5), y + 2, 5.2 * scale, 6.4 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "#050706";
-      drawing.beginPath();
-      drawing.ellipse(x + (x < 0 ? 7 : -4), y + 3, 2.1 * scale, 2.8 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.globalAlpha = 1;
-    }
 
-    const nose = drawing.createLinearGradient(-18, -15, 23, 75);
-    nose.addColorStop(0, "rgba(220,227,218,.36)");
-    nose.addColorStop(0.48, "rgba(150,160,148,.18)");
-    nose.addColorStop(1, "rgba(7,10,8,.6)");
+      drawing.fillStyle = "#d5cfc2";
+      drawing.beginPath();
+      drawing.ellipse(0, 1, 16 * scale, 8 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.strokeStyle = "rgba(118,42,38,.42)";
+      drawing.lineWidth = 0.9;
+      drawing.beginPath();
+      drawing.moveTo(-14 * scale, 2);
+      drawing.lineTo(-4 * scale, 0);
+      drawing.moveTo(6 * scale, -1);
+      drawing.lineTo(15 * scale, 2);
+      drawing.stroke();
+
+      const iris = drawing.createRadialGradient(-1 * scale, 0, 1, 0, 1, 8 * scale);
+      iris.addColorStop(0, "#141512");
+      iris.addColorStop(0.5, instructor ? "#3f4a3c" : "#4a4338");
+      iris.addColorStop(1, "#0a0b09");
+      drawing.fillStyle = iris;
+      drawing.beginPath();
+      drawing.ellipse(0.6 * scale, 1, 7.4 * scale, 8.2 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "#050605";
+      drawing.beginPath();
+      drawing.ellipse(0.8 * scale, 1.2, 3.1 * scale, 3.8 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "rgba(236,238,230,.8)";
+      drawing.beginPath();
+      drawing.ellipse(-2.2 * scale, -2.2 * scale, 1.6 * scale, 1.9 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+
+      drawing.fillStyle = "rgba(28,24,20,.88)";
+      drawing.beginPath();
+      drawing.moveTo(-22 * scale, -1);
+      drawing.quadraticCurveTo(0, -14 * scale, 22 * scale, 0);
+      drawing.quadraticCurveTo(0, -4 * scale, -22 * scale, -1);
+      drawing.fill();
+      drawing.fillStyle = "rgba(36,30,26,.55)";
+      drawing.beginPath();
+      drawing.moveTo(-20 * scale, 6);
+      drawing.quadraticCurveTo(0, 13 * scale, 20 * scale, 6);
+      drawing.quadraticCurveTo(0, 8 * scale, -20 * scale, 6);
+      drawing.fill();
+      drawing.restore();
+    };
+    drawEye(-48, -24, instructor ? 1.02 : 1, -0.06);
+    drawEye(50, -20, instructor ? 0.97 : 0.95, 0.08);
+
+    const nose = drawing.createLinearGradient(-6, -4, 14, 58);
+    nose.addColorStop(0, "rgba(214,206,192,.28)");
+    nose.addColorStop(0.55, "rgba(138,128,116,.16)");
+    nose.addColorStop(1, "rgba(16,14,12,.5)");
     drawing.fillStyle = nose;
     drawing.beginPath();
-    drawing.moveTo(-12, -6);
-    drawing.bezierCurveTo(-20, 31, -42, 68, -22, 76);
-    drawing.quadraticCurveTo(2, 83, 20, 69);
-    drawing.bezierCurveTo(4, 42, 9, 12, 8, -2);
+    drawing.moveTo(-6, -2);
+    drawing.bezierCurveTo(-12, 24, -20, 46, -12, 58);
+    drawing.quadraticCurveTo(2, 66, 14, 56);
+    drawing.bezierCurveTo(8, 38, 10, 16, 6, -2);
     drawing.closePath();
     drawing.fill();
-
-    drawing.fillStyle = "#050706";
+    drawing.fillStyle = "rgba(10,8,8,.7)";
     drawing.beginPath();
-    drawing.ellipse(2, 118, 46, 34, 0.04, 0, Math.PI * 2);
+    drawing.ellipse(-6, 54, 4.6, 2.6, -0.25, 0, Math.PI * 2);
+    drawing.ellipse(8, 54, 4.2, 2.4, 0.22, 0, Math.PI * 2);
     drawing.fill();
-    drawing.fillStyle = "rgba(48,18,18,.72)";
+
+    drawing.fillStyle = "#120808";
     drawing.beginPath();
-    drawing.ellipse(2, 128, 28, 16, 0.04, 0, Math.PI * 2);
+    drawing.moveTo(-52, 86);
+    drawing.quadraticCurveTo(-2, 70, 54, 88);
+    drawing.quadraticCurveTo(46, 150, 2, 164);
+    drawing.quadraticCurveTo(-42, 150, -52, 86);
     drawing.fill();
-    drawing.strokeStyle = "rgba(210,216,207,.22)";
-    drawing.lineWidth = 3;
+    drawing.fillStyle = "#5c1e1e";
     drawing.beginPath();
-    drawing.moveTo(-38, 96);
-    drawing.quadraticCurveTo(2, 88, 42, 98);
-    drawing.stroke();
-    drawing.strokeStyle = "rgba(186,196,184,.16)";
-    drawing.lineWidth = 2;
+    drawing.ellipse(1, 132, 18, 12, 0.03, 0, Math.PI * 2);
+    drawing.fill();
+
+    const upperTeeth = [
+      [-40, 11, 13], [-27, 10, 15], [-15, 11, 14], [-2, 10, 16],
+      [10, 11, 13], [23, 10, 12], [35, 9, 11]
+    ];
+    drawing.fillStyle = "#cfc4b2";
+    for (const [tx, tw, th] of upperTeeth) {
+      drawing.beginPath();
+      drawing.moveTo(tx, 86);
+      drawing.lineTo(tx + tw, 86);
+      drawing.lineTo(tx + tw - 1, 86 + th);
+      drawing.lineTo(tx + 1, 86 + th - 1);
+      drawing.closePath();
+      drawing.fill();
+    }
+    drawing.fillStyle = "#b9ae9c";
+    for (const [tx, tw] of [[-30, 9], [-18, 10], [-6, 9], [7, 10], [19, 8]]) {
+      drawing.fillRect(tx, 128, tw, 8);
+    }
+
+    drawing.fillStyle = instructor ? "#7a5850" : "#8a645c";
     drawing.beginPath();
-    drawing.moveTo(-113, 12);
-    drawing.quadraticCurveTo(-78, 4, -52, 16);
-    drawing.moveTo(39, 13);
-    drawing.quadraticCurveTo(83, 0, 118, 19);
+    drawing.moveTo(-54, 86);
+    drawing.quadraticCurveTo(-4, 68, 56, 88);
+    drawing.quadraticCurveTo(8, 80, -54, 86);
+    drawing.fill();
+    drawing.beginPath();
+    drawing.moveTo(-40, 148);
+    drawing.quadraticCurveTo(2, 166, 44, 148);
+    drawing.quadraticCurveTo(2, 156, -40, 148);
+    drawing.fill();
+
+    drawing.strokeStyle = "rgba(62,50,44,.3)";
+    drawing.lineWidth = 1.6;
+    drawing.beginPath();
+    drawing.moveTo(-72, 30);
+    drawing.quadraticCurveTo(-66, 64, -54, 90);
+    drawing.moveTo(76, 34);
+    drawing.quadraticCurveTo(70, 68, 58, 94);
     drawing.stroke();
 
-    const edge = drawing.createRadialGradient(0, -12, 97, 0, 0, 218);
+    if (instructor) {
+      drawing.strokeStyle = "rgba(78,66,56,.38)";
+      drawing.lineWidth = 1.3;
+      drawing.beginPath();
+      drawing.moveTo(-64, -6);
+      drawing.quadraticCurveTo(-38, 4, -16, -2);
+      drawing.moveTo(18, 0);
+      drawing.quadraticCurveTo(44, 8, 68, 2);
+      drawing.moveTo(-20, 76);
+      drawing.quadraticCurveTo(2, 82, 24, 76);
+      drawing.stroke();
+    }
+
+    const underlight = drawing.createRadialGradient(0, 40, 20, 0, 10, 190);
+    underlight.addColorStop(0, "rgba(210,198,180,.08)");
+    underlight.addColorStop(1, "rgba(0,0,0,.28)");
+    drawing.fillStyle = underlight;
+    drawing.fillRect(-180, -220, 360, 430);
+
+    const edge = drawing.createRadialGradient(0, -10, 118, 0, 0, 268);
     edge.addColorStop(0, "rgba(0,0,0,0)");
-    edge.addColorStop(0.72, "rgba(0,0,0,.12)");
-    edge.addColorStop(1, "rgba(0,0,0,.88)");
+    edge.addColorStop(0.68, "rgba(0,0,0,.18)");
+    edge.addColorStop(1, "rgba(0,0,0,.92)");
     drawing.fillStyle = edge;
-    drawing.fillRect(-192, -192, 384, 384);
-    for (let index = 0; index < 1650; index += 1) {
-      const x = ((index * 131) % 384) - 192;
-      const y = ((index * 197) % 384) - 192;
-      drawing.fillStyle = index % 4 ? "rgba(221,230,218,.025)" : "rgba(0,0,0,.07)";
-      drawing.fillRect(x, y, 1.2, 1.2);
+    drawing.fillRect(-256, -262, 512, 512);
+    for (let index = 0; index < 2400; index += 1) {
+      const x = ((index * 131) % 512) - 256;
+      const y = ((index * 197) % 512) - 262;
+      drawing.fillStyle = index % 5 ? "rgba(226,220,208,.028)" : "rgba(0,0,0,.08)";
+      drawing.fillRect(x, y, 1.3, 1.3);
     }
     return canvas;
   };
@@ -3134,6 +3304,7 @@ function bindTouchControls() {
 
   crouchButton.addEventListener("pointerdown", (event) => {
     if (!running || paused || crouchPointer !== null) return;
+    retryPhoneFullscreen();
     event.preventDefault();
     crouchPointer = event.pointerId;
     pointerRoles.set(event.pointerId, "crouch");
@@ -3156,6 +3327,9 @@ function bindTouchControls() {
     if (!running || paused || pointerRoles.has(event.pointerId)) return;
     if (event.target.closest(".controls, .top-hud, .whisper, .screen-overlay, .skip-caught-button, .escape-screen, .poster-read-button, .poster-panel, .rotate-hint")) return;
     retryPhoneFullscreen();
+    if (!isCoarsePointer() && typeof shell.requestPointerLock === "function") {
+      try { shell.requestPointerLock(); } catch {}
+    }
     if (lookPointer !== null) return;
     event.preventDefault();
     lookPointer = event.pointerId;
@@ -3166,10 +3340,15 @@ function bindTouchControls() {
     }
   });
   shell.addEventListener("pointermove", (event) => {
+    const sensitivity = GAME_CONFIG.turnSensitivity *
+      (DEFAULT_VIEW_WIDTH / Math.max(1, Math.min(viewportWidth, 480)));
+    if (document.pointerLockElement === shell && running && !paused) {
+      player.targetYaw += event.movementX * sensitivity;
+      return;
+    }
     if (event.pointerId !== lookPointer) return;
     const deltaX = event.clientX - lookLastX;
-    player.targetYaw += deltaX * GAME_CONFIG.turnSensitivity *
-      (DEFAULT_VIEW_WIDTH / Math.max(1, Math.min(viewportWidth, 480)));
+    player.targetYaw += deltaX * sensitivity;
     lookLastX = event.clientX;
   });
   const releaseLook = (event) => {
@@ -3182,10 +3361,39 @@ function bindTouchControls() {
   shell.addEventListener("lostpointercapture", releaseLook);
 }
 
+/* 以實體鍵位讀取操作，避免中文輸入法把 WASD 變成 Process */
+const CONTROL_CODE_MAP = Object.freeze({
+  KeyW: "w",
+  KeyA: "a",
+  KeyS: "s",
+  KeyD: "d",
+  KeyQ: "q",
+  KeyX: "x",
+  KeyE: "e",
+  KeyF: "f",
+  KeyP: "p",
+  KeyM: "m",
+  ArrowLeft: "arrowleft",
+  ArrowRight: "arrowright",
+  ShiftLeft: "shift",
+  ShiftRight: "shift",
+  Space: " ",
+  Escape: "escape"
+});
+
+function readControlKey(event) {
+  if (event.code && CONTROL_CODE_MAP[event.code]) return CONTROL_CODE_MAP[event.code];
+  const key = String(event.key || "").toLowerCase();
+  if (key === "shift") return "shift";
+  if (key === " " || key === "spacebar") return " ";
+  if (key === "esc") return "escape";
+  return key;
+}
+
 /* 以單組鍵盤事件支援移動、轉向與蹲下 */
 function bindKeyboardControls() {
   window.addEventListener("keydown", (event) => {
-    const key = event.key.toLowerCase();
+    const key = readControlKey(event);
     const editable = event.target instanceof HTMLElement &&
       (event.target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
@@ -3220,7 +3428,7 @@ function bindKeyboardControls() {
     if (key === "shift" || key === " ") crouchKeyHeld = true;
   });
   window.addEventListener("keyup", (event) => {
-    const key = event.key.toLowerCase();
+    const key = readControlKey(event);
     keys.delete(key);
     if (key === "shift" || key === " ") crouchKeyHeld = false;
   });
@@ -3262,9 +3470,13 @@ function setPaused(value) {
     resetJoystickVisual();
     crouchButton.classList.remove("pressed");
     closePoster();
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch {}
+    }
     audio.setActive(false).catch((error) => console.error("無法淡出暫停音效：", error));
   } else {
     lastFrame = 0;
+    retryPhoneFullscreen();
     audio.setActive(true).catch((error) => console.error("無法恢復遊戲音效：", error));
   }
 }
@@ -3339,6 +3551,10 @@ function hidePlayFullscreenHint() {
 
 function showPlayFullscreenHint() {
   if (isStandaloneDisplay() || isPageFullscreen()) return;
+  if (!isIosDevice() && isFullscreenSupported()) return;
+  playFullscreenHint.textContent = isIosDevice()
+    ? "iPhone 無法由網頁隱藏工具列。點分享 → 加入主畫面，即可全螢幕遊玩。"
+    : "此瀏覽器無法隱藏工具列。可將遊戲加到主畫面後再玩。";
   playFullscreenHint.classList.remove("hidden");
   window.clearTimeout(playFullscreenHintTimer);
   playFullscreenHintTimer = window.setTimeout(hidePlayFullscreenHint, 7000);
@@ -3370,28 +3586,50 @@ function exitImmersiveFallback() {
   scheduleResizeCanvas();
 }
 
-function requestPageFullscreen() {
-  const root = document.documentElement;
-  if (typeof root.requestFullscreen === "function") {
-    return root.requestFullscreen({ navigationUI: "hide" });
+function requestElementFullscreen(element, hideNavigation) {
+  if (!element) return null;
+  if (typeof element.requestFullscreen === "function") {
+    if (hideNavigation) {
+      try {
+        return Promise.resolve(element.requestFullscreen({ navigationUI: "hide" }))
+          .catch(() => element.requestFullscreen());
+      } catch {
+        return element.requestFullscreen();
+      }
+    }
+    return element.requestFullscreen();
   }
-  if (typeof root.webkitRequestFullscreen === "function") {
-    return root.webkitRequestFullscreen();
-  }
-  if (typeof shell.requestFullscreen === "function") {
-    return shell.requestFullscreen({ navigationUI: "hide" });
-  }
-  if (typeof shell.webkitRequestFullscreen === "function") {
-    return shell.webkitRequestFullscreen();
+  if (typeof element.webkitRequestFullscreen === "function") {
+    return element.webkitRequestFullscreen();
   }
   return null;
 }
 
-/* Chrome 手機第一次請求若被吃掉，下一次觸控再補一次全螢幕 */
+function requestPageFullscreen() {
+  const hideNavigation = isCoarsePointer();
+  return requestElementFullscreen(document.documentElement, hideNavigation) ||
+    requestElementFullscreen(document.body, hideNavigation) ||
+    requestElementFullscreen(shell, hideNavigation);
+}
+
+/* 手機尚未真正全螢幕時，下一次觸控自動再請求，不必另外點提示 */
 function retryPhoneFullscreen() {
   if (!isCoarsePointer() || isStandaloneDisplay() || isPageFullscreen()) return;
-  if (!isFullscreenSupported()) return;
   tryEnterFullscreen();
+}
+
+function watchPhoneFullscreen() {
+  if (!isCoarsePointer() || isStandaloneDisplay()) return;
+  window.clearTimeout(phoneFullscreenWatch);
+  phoneFullscreenWatch = window.setTimeout(() => {
+    if (isPageFullscreen() || isStandaloneDisplay()) {
+      hidePlayFullscreenHint();
+      syncFullscreenButton();
+      return;
+    }
+    enterImmersiveFallback();
+    syncFullscreenButton();
+  }, 380);
 }
 
 /* 在使用者手勢期間同步請求全螢幕，失敗或不支援時改走替代模式 */
@@ -3404,6 +3642,7 @@ function tryEnterFullscreen() {
   }
   if (isPageFullscreen()) {
     lockLandscape();
+    hidePlayFullscreenHint();
     return;
   }
   if (isFullscreenSupported()) {
@@ -3411,11 +3650,13 @@ function tryEnterFullscreen() {
       Promise.resolve(requestPageFullscreen()).then(() => {
         lockLandscape();
         scheduleResizeCanvas();
+        hidePlayFullscreenHint();
         syncFullscreenButton();
       }).catch(() => {
         if (isCoarsePointer()) enterImmersiveFallback();
         syncFullscreenButton();
       });
+      watchPhoneFullscreen();
       return;
     } catch {
       if (isCoarsePointer()) enterImmersiveFallback();
@@ -3601,10 +3842,12 @@ function initialize() {
   });
   resumeButton.addEventListener("click", () => {
     audio.playUiClick();
+    tryEnterFullscreen();
     setPaused(false);
   });
   pauseRestartButton.addEventListener("click", async () => {
     audio.playUiClick();
+    tryEnterFullscreen();
     try { await resetGame(); } catch (error) {
       console.error("重新開始時無法恢復音訊：", error);
     }
@@ -3649,6 +3892,10 @@ function initialize() {
   scareToggle.addEventListener("change", updateScarePreference);
   updateScarePreference();
 
+  startButton.addEventListener("pointerdown", () => {
+    tryEnterFullscreen();
+    syncFullscreenButton();
+  });
   startButton.addEventListener("click", async () => {
     startButton.disabled = true;
     try {
@@ -3657,6 +3904,7 @@ function initialize() {
       await audio.start();
       audio.playUiClick();
       await resetGame();
+      startButton.blur();
     } catch (error) {
       console.error("無法啟動遊戲音效：", error);
       startButton.textContent = "音效無法啟動，請確認瀏覽器權限後重試";
@@ -3665,6 +3913,7 @@ function initialize() {
   });
   restartButton.addEventListener("click", async () => {
     audio.playUiClick();
+    tryEnterFullscreen();
     try {
       await resetGame();
     } catch (error) {
