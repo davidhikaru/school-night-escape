@@ -1,0 +1,12 @@
+{
+  "name": "夜巡：最後一堂自習",
+  "short_name": "夜巡",
+  "description": "在深夜校舍中避開教官，尋找南棟後門。",
+  "lang": "zh-Hant",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#040504",
+  "theme_color": "#040504"
+}

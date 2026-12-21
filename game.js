@@ -1,0 +1,3206 @@
+/* 第一人稱 DDA 射線投射、手機操作與遊戲流程 */
+import {
+  EXIT_TILE,
+  GAME_CONFIG,
+  MACHINE_TILES,
+  MAP_COLUMNS,
+  MAP_ROWS,
+  TILE_MAP,
+  WATER_TILES,
+  WALL_POSTERS
+} from "./config.js";
+import {
+  canGuardSeePlayer,
+  castRay,
+  createGuard,
+  createPlayer,
+  hasLineOfSight,
+  reportNoise,
+  updateGuard,
+  updatePlayer
+} from "./entities.js";
+import { AudioEngine } from "./audio.js";
+
+const shell = document.querySelector(".game-shell");
+const canvas = document.querySelector("#game-canvas");
+const context = canvas.getContext("2d", { alpha: false });
+const startScreen = document.querySelector("#start-screen");
+const endScreen = document.querySelector("#end-screen");
+const pauseScreen = document.querySelector("#pause-screen");
+const escapeScreen = document.querySelector("#escape-screen");
+const startButton = document.querySelector("#start-button");
+const restartButton = document.querySelector("#restart-button");
+const resumeButton = document.querySelector("#resume-button");
+const pauseButton = document.querySelector("#pause-button");
+const muteButton = document.querySelector("#mute-button");
+const fullscreenButton = document.querySelector("#fullscreen-button");
+const skipEscapeButton = document.querySelector("#skip-escape-button");
+const skipCaughtButton = document.querySelector("#skip-caught-button");
+const escapeCaption = document.querySelector("#escape-caption");
+const objectiveHud = document.querySelector("#objective-hud");
+const timecode = document.querySelector("#timecode");
+const endResults = document.querySelector("#end-results");
+const openingRecord = document.querySelector("#opening-record");
+const joystickBase = document.querySelector("#joystick-base");
+const joystickStick = document.querySelector("#joystick-stick");
+const crouchButton = document.querySelector("#crouch-button");
+const scareToggle = document.querySelector("#reduced-scares");
+const whisper = document.querySelector("#whisper");
+const staminaFill = document.querySelector("#stamina-fill");
+const staminaMeter = document.querySelector(".stamina-meter");
+const dangerFx = document.querySelector("#fx-danger");
+const noiseBars = Array.from(document.querySelectorAll(".noise-meter i"));
+const noiseMeter = document.querySelector(".noise-meter");
+const posterPrompt = document.querySelector("#poster-prompt");
+const posterReadButton = document.querySelector("#poster-read-button");
+const posterPanel = document.querySelector("#poster-panel");
+const posterTitle = document.querySelector("#poster-title");
+const posterText = document.querySelector("#poster-text");
+const posterCloseButton = document.querySelector("#poster-close-button");
+const pauseRestartButton = document.querySelector("#pause-restart-button");
+const rotateHint = document.querySelector("#rotate-hint");
+const rotateHintDismiss = document.querySelector("#rotate-hint-dismiss");
+const installHint = document.querySelector("#install-hint");
+const audio = new AudioEngine();
+const exitPosition = { x: EXIT_TILE.x + 0.5, y: EXIT_TILE.y + 0.5 };
+function findWalkableApproach(tile) {
+  const candidates = [
+    { x: tile.x + 0.5, y: tile.y - 0.5 },
+    { x: tile.x + 0.5, y: tile.y + 1.5 },
+    { x: tile.x - 0.5, y: tile.y + 0.5 },
+    { x: tile.x + 1.5, y: tile.y + 0.5 }
+  ];
+  return candidates.find((point) => {
+    const tileX = Math.floor(point.x);
+    const tileY = Math.floor(point.y);
+    const nearbyTile = TILE_MAP[tileY]?.[tileX];
+    return nearbyTile === "." || nearbyTile === "W";
+  });
+}
+const exitApproach = findWalkableApproach(EXIT_TILE) || exitPosition;
+const machineApproach = findWalkableApproach(MACHINE_TILES[0]) || {
+  x: MACHINE_TILES[0].x + 0.5,
+  y: MACHINE_TILES[0].y + 0.5
+};
+const doorPositions = [];
+for (let mapY = 0; mapY < MAP_ROWS; mapY += 1) {
+  for (let mapX = 0; mapX < MAP_COLUMNS; mapX += 1) {
+    if (TILE_MAP[mapY][mapX] === "D") doorPositions.push({ x: mapX + 0.5, y: mapY + 0.5 });
+  }
+}
+
+/* 以樣式類別重設搖桿位置，避免嚴格 CSP 下寫入行內樣式 */
+function resetJoystickVisual() {
+  joystickStick.classList.remove(
+    "stick-north", "stick-south", "stick-east", "stick-west",
+    "stick-north-west", "stick-north-east", "stick-south-west", "stick-south-east"
+  );
+  joystickBase.classList.remove("sprinting");
+}
+const pointerRoles = new Map();
+const keys = new Set();
+let RAY_STEP = 4;
+let FLOOR_STEP = 4;
+const DEFAULT_VIEW_WIDTH = 390;
+
+let player = createPlayer();
+let guard = createGuard();
+let running = false;
+let paused = false;
+let resetting = false;
+let muted = false;
+let elapsed = 0;
+let finalElapsed = 0;
+let visualTime = 0;
+let lastFrame = 0;
+let averageFrameTime = 1 / 60;
+let resolutionTimer = 0;
+let noiseCooldown = 0;
+let footstepTimer = 0;
+let positionAudioTimer = 0;
+let whisperTimer = 0;
+let breathCooldown = 0;
+let coldFlashTimer = 0;
+let darkAfterFlashTimer = 0;
+let coldFlashCooldown = 7;
+let spotScareCooldown = 0;
+let spotFlashTimer = 0;
+let spotShakeTimer = 0;
+let hitStopTimer = 0;
+let caughtSequenceTimer = -1;
+let escapeSequenceTimer = -1;
+let escapeFinished = false;
+let reducedScaresEnabled = false;
+let alarmCount = 0;
+let seenCount = 0;
+let falseScareCooldown = 0;
+let playerSeenLastFrame = false;
+let phantom = null;
+let phantomTimer = 0;
+let phantomCooldown = 19;
+let phantomLookTimer = 0;
+let tension = 0;
+let tensionQuietTimer = 0;
+let tensionQuietWaiting = false;
+let tensionReleaseCooldown = 0;
+let recentNoiseTimer = 0;
+let tensionLastYaw = player.yaw;
+let echoFootstepTimer = -1;
+let echoFootstepPosition = null;
+let echoFootstepCooldown = 0;
+let powerCutTimer = 0;
+let powerCutCooldown = 31;
+let spotEncounterTriggered = false;
+let frameAmbientScale = 1;
+let joystickPointer = null;
+let lookPointer = null;
+let crouchPointer = null;
+let joystickInput = { x: 0, y: 0 };
+let lookLastX = 0;
+let crouchKeyHeld = false;
+let renderWidth = 0;
+let renderHeight = 0;
+let pixelRatio = 1;
+let viewportWidth = 0;
+let viewportHeight = 0;
+let projection = 1;
+let renderCanvas;
+let renderContext;
+let zBuffer = new Float32Array(1);
+let frameImage;
+let framePixels = new Uint32Array(1);
+let guardGlowPoint = null;
+let guardSprites = {};
+let rearFaceSprites = {};
+let guardRadioPoint = null;
+let lightGrid = new Float32Array(1);
+let lightGridWidth = 1;
+let lightGridHeight = 1;
+let textures = {};
+let renderScale = GAME_CONFIG.renderScaleStart;
+let flashlightDirty = true;
+let lastLightX = NaN;
+let lastLightY = NaN;
+let lastLightYaw = NaN;
+let frameFlashAmount = 0;
+let frameSignFlicker = 0.34;
+let recentTurnSamples = [];
+let recentTurnAccum = 0;
+let recentTurnSign = 0;
+let recentTurnYaw = player.yaw;
+let rearFaceCooldown = randomBetween(GAME_CONFIG.rearFaceInitialCooldownMin, GAME_CONFIG.rearFaceInitialCooldownMax);
+let rearFaceArmed = false;
+let rearFaceArmTimer = 0;
+let rearFace = null;
+const queuedStory = [];
+let schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+let posterTextures = new Map();
+let posterByFace = new Map();
+let currentPoster = null;
+let posterAimTimer = 0;
+let lastDismissedPosterId = null;
+let posterReadIds = new Set();
+let posterAudioCooldown = 0;
+let southernBellPlayed = false;
+let mapBellPlayed = false;
+let resizeTimeout = 0;
+const fogLut = new Float32Array(32 * 64 + 1);
+const exitGlowLut = new Float32Array(32 * 64 + 1);
+
+/* 在指定範圍內產生一次隨機時間，避免事件節奏固定 */
+function randomBetween(minimum, maximum) {
+  return minimum + Math.random() * (maximum - minimum);
+}
+
+/* 以能力檢查包住震動 API，靜音、暫停與不支援時不觸發 */
+function safeVibrate(pattern) {
+  if (paused || muted || typeof navigator.vibrate !== "function") return;
+  try { navigator.vibrate(pattern); } catch (error) {
+    console.warn("裝置震動不可用：", error);
+  }
+}
+
+for (let index = 0; index < fogLut.length; index += 1) {
+  const distance = index / 64;
+  fogLut[index] = 0.11 * Math.exp(-distance * 2);
+  exitGlowLut[index] = 0.035 * Math.exp(-distance * 1.6);
+}
+
+/* 將 RGBA 色彩封裝成像素字，供 ImageData 快速寫入 */
+function packColor(red, green, blue, alpha = 255) {
+  return ((alpha << 24) | (blue << 16) | (green << 8) | red) >>> 0;
+}
+
+/* 讓較低刺激選項同時尊重系統的減少動態效果偏好 */
+function reducedScaresActive() {
+  return reducedScaresEnabled;
+}
+
+/* 以固定種子產生材質細節，避免每一影格重新隨機跳動 */
+function createRandom(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value * 1664525 + 1013904223) >>> 0;
+    return value / 4294967296;
+  };
+}
+
+/* 預先產生低解析度顆粒貼圖，避免全螢幕 SVG 濾鏡持續耗用 GPU */
+function createGrainOverlay() {
+  const grainCanvas = document.querySelector(".fx-grain");
+  grainCanvas.width = Math.max(1, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1)));
+  grainCanvas.height = Math.max(1, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1)));
+  const grainContext = grainCanvas.getContext("2d");
+  const image = grainContext.createImageData(grainCanvas.width, grainCanvas.height);
+  const random = createRandom(8173);
+  for (let index = 0; index < image.data.length; index += 4) {
+    const level = Math.floor(random() * 256);
+    image.data[index] = level;
+    image.data[index + 1] = level;
+    image.data[index + 2] = level;
+    image.data[index + 3] = 24;
+  }
+  grainContext.putImageData(image, 0, 0);
+}
+
+/* 建立離屏材質並保留像素資料供地板與天花板取樣 */
+function makeTexture(width, height, paint) {
+  const surface = document.createElement("canvas");
+  surface.width = width;
+  surface.height = height;
+  const surfaceContext = surface.getContext("2d");
+  paint(surfaceContext, width, height);
+  return {
+    canvas: surface,
+    width,
+    height,
+    pixels: new Uint32Array(surfaceContext.getImageData(0, 0, width, height).data.buffer)
+  };
+}
+
+/* 程序化繪製暗色磨石子地坪，包含拼縫與細碎石粒 */
+function makeFloorTexture() {
+  return makeTexture(256, 256, (texture, width, height) => {
+    const random = createRandom(1977);
+    texture.fillStyle = "#393a36";
+    texture.fillRect(0, 0, width, height);
+    for (let y = 0; y < height; y += 32) {
+      for (let x = 0; x < width; x += 32) {
+        texture.fillStyle = (x / 32 + y / 32) % 2 ? "#3d3d38" : "#353833";
+        texture.fillRect(x + 1, y + 1, 30, 30);
+      }
+    }
+    for (let index = 0; index < 620; index += 1) {
+      const shade = Math.floor(72 + random() * 76);
+      texture.fillStyle = `rgba(${shade},${shade},${shade - 5},${0.12 + random() * 0.3})`;
+      texture.beginPath();
+      texture.ellipse(random() * width, random() * height, 0.5 + random() * 2.2, 0.5 + random() * 1.4, random() * 3, 0, Math.PI * 2);
+      texture.fill();
+    }
+    texture.strokeStyle = "#171b18";
+    texture.lineWidth = 2;
+    for (let line = 0; line <= width; line += 32) {
+      texture.beginPath();
+      texture.moveTo(line, 0);
+      texture.lineTo(line, height);
+      texture.moveTo(0, line);
+      texture.lineTo(width, line);
+      texture.stroke();
+    }
+    texture.strokeStyle = "#77786d44";
+    texture.lineWidth = 1;
+    texture.strokeRect(2, 2, 28, 28);
+  });
+}
+
+/* 程序化繪製上層灰泥、下層墨綠牆裙與牆面髒污 */
+function makeWallTexture() {
+  return makeTexture(256, 256, (texture, width, height) => {
+    const random = createRandom(2317);
+    texture.scale(2, 2);
+    texture.fillStyle = "#555650";
+    texture.fillRect(0, 0, 128, 128);
+    for (let index = 0; index < 900; index += 1) {
+      const shade = Math.floor(80 + random() * 42);
+      texture.fillStyle = `rgba(${shade},${shade},${shade - 4},${random() * 0.14})`;
+      texture.fillRect(random() * 128, random() * 92, 0.5 + random() * 2, 0.5 + random() * 2.5);
+    }
+    texture.fillStyle = "#28352f";
+    texture.fillRect(0, 94, 128, 34);
+    texture.fillStyle = "#141c18";
+    texture.fillRect(0, 92, 128, 2.5);
+    texture.fillStyle = "#677064";
+    texture.fillRect(0, 94, 128, 1);
+    texture.strokeStyle = "#111713";
+    texture.lineWidth = 2;
+    texture.beginPath();
+    texture.moveTo(0, 117);
+    texture.lineTo(128, 117);
+    texture.stroke();
+    texture.fillStyle = "#737469";
+    texture.fillRect(13, 34, 43, 1.5);
+    texture.fillStyle = "#343933";
+    texture.fillRect(15, 36, 39, 10);
+    texture.fillStyle = "#202721";
+    for (let bar = 0; bar < 5; bar += 1) texture.fillRect(17 + bar * 7, 37, 1.5, 8);
+  });
+}
+
+/* 繪製暗色天花板磁磚與偶爾閃爍的日光燈管 */
+function makeCeilingTexture() {
+  return makeTexture(256, 256, (texture, width, height) => {
+    texture.scale(2, 2);
+    texture.fillStyle = "#171a17";
+    texture.fillRect(0, 0, 128, 128);
+    texture.strokeStyle = "#080b09";
+    texture.lineWidth = 1.5;
+    for (let line = 0; line <= 128; line += 16) {
+      texture.beginPath();
+      texture.moveTo(line, 0);
+      texture.lineTo(line, 128);
+      texture.moveTo(0, line);
+      texture.lineTo(128, line);
+      texture.stroke();
+    }
+    texture.fillStyle = "#33362f";
+    texture.fillRect(49, 17, 26, 5);
+    texture.fillStyle = "#a9b5b0";
+    texture.fillRect(52, 18, 20, 2);
+    texture.fillStyle = "#45514b";
+    texture.fillRect(52, 17, 20, 1);
+  });
+}
+
+/* 繪製粗糙混凝土方柱，讓射線深度自然遮蔽後方角色 */
+function makePillarTexture() {
+  return makeTexture(256, 256, (texture, width, height) => {
+    const random = createRandom(418);
+    texture.scale(2, 2);
+    texture.fillStyle = "#62645c";
+    texture.fillRect(0, 0, 128, 128);
+    texture.fillStyle = "#77786f";
+    texture.fillRect(8, 0, 10, 128);
+    texture.fillStyle = "#3e453f";
+    texture.fillRect(111, 0, 11, 128);
+    texture.fillStyle = "#4b5049";
+    texture.fillRect(20, 0, 88, 128);
+    for (let index = 0; index < 700; index += 1) {
+      const shade = Math.floor(75 + random() * 90);
+      texture.fillStyle = `rgba(${shade},${shade},${shade - 5},${random() * 0.18})`;
+      texture.fillRect(random() * 128, random() * 128, 0.5 + random() * 1.5, 1 + random() * 2.5);
+    }
+    texture.fillStyle = "#242a25";
+    texture.fillRect(0, 0, 128, 3.5);
+    texture.fillRect(0, 124, 128, 4);
+  });
+}
+
+/* 繪製木門、氣窗與安全門燈箱的實體牆面材質 */
+function makeDoorTexture(exitDoor = false) {
+  return makeTexture(256, 256, (texture, width, height) => {
+    texture.scale(2, 2);
+    texture.fillStyle = "#555650";
+    texture.fillRect(0, 0, 128, 128);
+    texture.fillStyle = "#151a16";
+    texture.fillRect(7.5, 15, 113, 113);
+    texture.fillStyle = exitDoor ? "#33463b" : "#493b2d";
+    texture.fillRect(10.5, 18, 107, 110);
+    texture.fillStyle = exitDoor ? "#586b5b" : "#6b5035";
+    texture.fillRect(12.5, 20, 2, 105);
+    texture.strokeStyle = exitDoor ? "#202b25" : "#30251d";
+    texture.lineWidth = 1.5;
+    texture.strokeRect(17, 31, 60, 37.5);
+    texture.strokeRect(17, 74, 60, 34);
+    texture.fillStyle = "#9c8b68";
+    texture.fillRect(53, 73, 2.5, 2.5);
+    texture.fillStyle = "#252922";
+    texture.fillRect(0, 14.5, 128, 2);
+    if (exitDoor) {
+      texture.fillStyle = "#1e4b35";
+      texture.fillRect(29, 7, 70, 22);
+      texture.fillStyle = "#52e081";
+      texture.fillRect(31, 8.5, 66, 18);
+      texture.fillStyle = "#10261a";
+      texture.font = "bold 11px monospace";
+      texture.textAlign = "center";
+      texture.fillText("EXIT", 64, 22);
+    } else {
+      texture.fillStyle = "#292f2b";
+      texture.fillRect(15.5, 4, 97, 7);
+      texture.fillStyle = "#858a7d";
+      for (let bar = 0; bar < 7; bar += 1) texture.fillRect(18 + bar * 13, 5, 2, 5);
+    }
+  });
+}
+
+/* 繪製嵌入灰泥牆的舊氣窗與金屬窗格 */
+function makeWindowTexture() {
+  return makeTexture(256, 256, (texture, width, height) => {
+    const random = createRandom(901);
+    texture.scale(2, 2);
+    texture.fillStyle = "#555650";
+    texture.fillRect(0, 0, 128, 128);
+    for (let index = 0; index < 280; index += 1) {
+      const shade = Math.floor(78 + random() * 38);
+      texture.fillStyle = `rgba(${shade},${shade},${shade - 4},${random() * 0.12})`;
+      texture.fillRect(random() * 128, random() * 92, 1, 2);
+    }
+    texture.fillStyle = "#171d19";
+    texture.fillRect(12.5, 41, 103, 32);
+    texture.fillStyle = "#849086";
+    texture.fillRect(15, 43.5, 98, 25.5);
+    texture.fillStyle = "#26352f";
+    texture.fillRect(17, 45.5, 94, 21.5);
+    texture.fillStyle = "#91a89b";
+    texture.globalAlpha = 0.32;
+    texture.fillRect(18, 46.5, 36, 19.5);
+    texture.globalAlpha = 1;
+    texture.fillStyle = "#111713";
+    for (let bar = 0; bar < 6; bar += 1) texture.fillRect(17, 47.5 + bar * 3.5, 94, 1);
+    texture.fillRect(62, 46, 1.5, 21.5);
+    texture.fillStyle = "#85867a";
+    texture.fillRect(11, 72.5, 106, 2.5);
+    texture.fillStyle = "#2a302c";
+    texture.fillRect(0, 94, 128, 34);
+    texture.fillStyle = "#151b17";
+    texture.fillRect(0, 92, 128, 2.5);
+    texture.fillStyle = "#59645a";
+    texture.fillRect(0, 94, 128, 1);
+  });
+}
+
+/* 預先產生所有離屏材質，正式射線繪製只負責取樣 */
+function createTextures() {
+  textures = {
+    floor: makeFloorTexture(),
+    wall: makeWallTexture(),
+    ceiling: makeCeilingTexture(),
+    pillar: makePillarTexture(),
+    door: makeDoorTexture(false),
+    exit: makeDoorTexture(true),
+    window: makeWindowTexture()
+  };
+}
+
+/* 啟動時預繪紙張、膠帶與公告文字，射線每幀只取樣快取像素 */
+function createPosterTextures() {
+  posterTextures = new Map();
+  posterByFace = new Map();
+  WALL_POSTERS.forEach((poster, index) => {
+    const texture = makeTexture(256, 256, (drawing) => {
+      const random = createRandom(7100 + index * 97);
+      drawing.fillStyle = "#b8b39e";
+      drawing.fillRect(48, 34, 160, 190);
+      drawing.fillStyle = "#d0cbb5";
+      drawing.fillRect(54, 40, 148, 178);
+      drawing.fillStyle = "#a9a38e";
+      drawing.fillRect(62, 48, 132, 162);
+      drawing.fillStyle = "#c8c2ad";
+      drawing.fillRect(66, 52, 124, 154);
+      for (let mark = 0; mark < 430; mark += 1) {
+        const x = 56 + random() * 144;
+        const y = 42 + random() * 174;
+        drawing.fillStyle = `rgba(46,45,38,${random() * 0.09})`;
+        drawing.fillRect(x, y, 1 + random() * 5, 1);
+      }
+      drawing.fillStyle = "#d6d0bb9c";
+      drawing.fillRect(52, 34, 35, 12);
+      drawing.fillRect(169, 34, 35, 12);
+      drawing.fillStyle = "#796f5d";
+      drawing.fillRect(54, 40, 8, 2);
+      drawing.fillRect(194, 214, 8, 2);
+      drawing.strokeStyle = "#887f6a66";
+      drawing.lineWidth = 1;
+      drawing.beginPath();
+      drawing.moveTo(72, 52);
+      drawing.lineTo(185, 203);
+      drawing.moveTo(189, 53);
+      drawing.lineTo(73, 203);
+      drawing.stroke();
+      drawing.textAlign = "center";
+      drawing.fillStyle = "#574e43";
+      drawing.font = "bold 12px sans-serif";
+      drawing.fillText(poster.title, 128, 79, 116);
+      drawing.fillStyle = "#736a58";
+      drawing.fillRect(75, 88, 106, 1);
+      drawing.textAlign = "left";
+      drawing.font = "9px sans-serif";
+      drawing.fillStyle = "#5f5a4d";
+      const words = Array.from(poster.text);
+      let line = "";
+      let lineY = 108;
+      for (const character of words) {
+        if (line.length >= 17) {
+          drawing.fillText(line, 72, lineY);
+          lineY += 15;
+          line = "";
+        }
+        line += character;
+      }
+      if (line) drawing.fillText(line, 72, lineY);
+      drawing.strokeStyle = "#9b443a";
+      drawing.lineWidth = 2;
+      drawing.beginPath();
+      drawing.arc(165, 181, 17, -0.5, 5.2);
+      drawing.stroke();
+      drawing.font = "bold 7px sans-serif";
+      drawing.textAlign = "center";
+      drawing.fillStyle = "#8c4238";
+      drawing.fillText(index === 3 || index === 6 ? "南側" : "校務處", 165, 184);
+    });
+    posterTextures.set(poster.id, texture);
+    posterByFace.set(`${poster.tileX},${poster.tileY},${poster.side}`, poster);
+  });
+}
+
+/* 從射線方向取得實際撞擊牆面，避免貼圖出現在錯誤牆側 */
+function posterFaceForRay(ray, rayAngle) {
+  if (!ray.hit) return null;
+  const side = ray.side === 0
+    ? Math.cos(rayAngle) > 0 ? "west" : "east"
+    : Math.sin(rayAngle) > 0 ? "north" : "south";
+  return posterByFace.get(`${ray.mapX},${ray.mapY},${side}`) || null;
+}
+
+/* 以牆面 UV 貼上海報快取，並沿用該牆的霧化與手電筒照度 */
+function samplePosterPixel(poster, wallU, wallV, light) {
+  const left = 0.2;
+  const right = 0.8;
+  const top = 0.13;
+  const bottom = 0.86;
+  if (wallU < left || wallU > right || wallV < top || wallV > bottom) return null;
+  const texture = posterTextures.get(poster.id);
+  if (!texture) return null;
+  const horizontalU = poster.side === "east" || poster.side === "north"
+    ? 1 - wallU
+    : wallU;
+  const x = Math.floor((horizontalU - left) / (right - left) * texture.width);
+  const y = Math.floor((wallV - top) / (bottom - top) * texture.height);
+  return shadePixel(sampleTexture(texture, x, y), light);
+}
+
+/* 以程序化布料明暗、制服配件與手電筒製作高解析度教官影格 */
+function createGuardFrame(view, step, moving) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 512;
+  const drawing = canvas.getContext("2d");
+  const back = view === "back";
+  const side = view === "side";
+  const swing = moving ? (step ? 1 : -1) : 0;
+  const cloth = drawing.createLinearGradient(36, 0, 220, 0);
+  cloth.addColorStop(0, "#27302a");
+  cloth.addColorStop(0.24, "#18211b");
+  cloth.addColorStop(0.62, "#0b100d");
+  cloth.addColorStop(0.84, "#202821");
+  cloth.addColorStop(1, "#080b09");
+
+  drawing.fillStyle = "rgba(0,0,0,.24)";
+  drawing.beginPath();
+  drawing.ellipse(128, 492, 73, 13, 0, 0, Math.PI * 2);
+  drawing.fill();
+
+  const pants = drawing.createLinearGradient(75, 0, 183, 0);
+  pants.addColorStop(0, "#0b100d");
+  pants.addColorStop(0.45, "#252c26");
+  pants.addColorStop(0.72, "#111713");
+  pants.addColorStop(1, "#070a08");
+  drawing.fillStyle = pants;
+  drawing.beginPath();
+  drawing.moveTo(75, 365);
+  drawing.lineTo(181, 365);
+  drawing.lineTo(174 + swing * 8, 473);
+  drawing.lineTo(137 + swing * 8, 473);
+  drawing.lineTo(127, 401);
+  drawing.lineTo(116 - swing * 8, 473);
+  drawing.lineTo(79 - swing * 8, 473);
+  drawing.closePath();
+  drawing.fill();
+  drawing.strokeStyle = "#667067";
+  drawing.globalAlpha = 0.17;
+  drawing.lineWidth = 2;
+  drawing.beginPath();
+  drawing.moveTo(99, 386);
+  drawing.lineTo(94 - swing * 4, 461);
+  drawing.moveTo(155, 385);
+  drawing.lineTo(160 + swing * 4, 461);
+  drawing.moveTo(126, 397);
+  drawing.lineTo(130, 450);
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  drawing.fillStyle = "#080b09";
+  drawing.beginPath();
+  drawing.moveTo(77 - swing * 8, 463);
+  drawing.lineTo(116 - swing * 8, 463);
+  drawing.lineTo(123, 485);
+  drawing.lineTo(70 - swing * 8, 485);
+  drawing.quadraticCurveTo(68 - swing * 8, 473, 77 - swing * 8, 463);
+  drawing.moveTo(137 + swing * 8, 463);
+  drawing.lineTo(174 + swing * 8, 463);
+  drawing.lineTo(185 + swing * 8, 485);
+  drawing.lineTo(132 + swing * 8, 485);
+  drawing.quadraticCurveTo(130 + swing * 8, 474, 137 + swing * 8, 463);
+  drawing.fill();
+  drawing.strokeStyle = "#69716a";
+  drawing.globalAlpha = 0.26;
+  drawing.lineWidth = 2;
+  drawing.beginPath();
+  drawing.moveTo(77 - swing * 8, 477);
+  drawing.lineTo(116 - swing * 8, 477);
+  drawing.moveTo(139 + swing * 8, 477);
+  drawing.lineTo(179 + swing * 8, 477);
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  const coat = drawing.createLinearGradient(28, 165, 222, 365);
+  coat.addColorStop(0, "#333d35");
+  coat.addColorStop(0.18, "#202821");
+  coat.addColorStop(0.5, "#101612");
+  coat.addColorStop(0.77, "#1c241e");
+  coat.addColorStop(1, "#070a08");
+  drawing.fillStyle = coat;
+  drawing.beginPath();
+  if (side) {
+    drawing.moveTo(110, 169);
+    drawing.bezierCurveTo(74, 178, 62, 209, 72, 245);
+    drawing.lineTo(82, 350);
+    drawing.quadraticCurveTo(129, 368, 178, 348);
+    drawing.lineTo(185, 231);
+    drawing.bezierCurveTo(184, 191, 157, 170, 110, 169);
+  } else {
+    drawing.moveTo(77, 171);
+    drawing.quadraticCurveTo(100, 158, 128, 164);
+    drawing.quadraticCurveTo(157, 158, 181, 171);
+    drawing.bezierCurveTo(207, 183, 224, 214, 218, 253);
+    drawing.lineTo(202, 357);
+    drawing.quadraticCurveTo(128, 378, 54, 357);
+    drawing.lineTo(38, 253);
+    drawing.bezierCurveTo(32, 215, 50, 184, 77, 171);
+  }
+  drawing.closePath();
+  drawing.fill();
+
+  drawing.strokeStyle = "#8c978b";
+  drawing.globalAlpha = 0.28;
+  drawing.lineWidth = 3;
+  drawing.beginPath();
+  drawing.moveTo(46, 218);
+  drawing.quadraticCurveTo(63, 187, 91, 178);
+  drawing.moveTo(211, 218);
+  drawing.quadraticCurveTo(195, 188, 165, 178);
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  drawing.fillStyle = "#0b100d";
+  drawing.beginPath();
+  if (back) {
+    drawing.moveTo(92, 161);
+    drawing.lineTo(164, 161);
+    drawing.lineTo(157, 193);
+    drawing.lineTo(128, 215);
+    drawing.lineTo(99, 193);
+  } else {
+    drawing.moveTo(92, 163);
+    drawing.lineTo(164, 163);
+    drawing.lineTo(151, 196);
+    drawing.lineTo(128, 219);
+    drawing.lineTo(105, 196);
+  }
+  drawing.closePath();
+  drawing.fill();
+  drawing.strokeStyle = "#9ca69a";
+  drawing.globalAlpha = 0.24;
+  drawing.lineWidth = 2;
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  if (!back) {
+    drawing.fillStyle = "#111713";
+    drawing.beginPath();
+    drawing.moveTo(112, 190);
+    drawing.lineTo(128, 208);
+    drawing.lineTo(144, 190);
+    drawing.lineTo(138, 282);
+    drawing.lineTo(128, 303);
+    drawing.lineTo(118, 282);
+    drawing.closePath();
+    drawing.fill();
+    drawing.fillStyle = "#7b857a";
+    drawing.fillRect(124, 245, 8, 4);
+    drawing.fillStyle = "#27302a";
+    drawing.fillRect(67, 249, 40, 35);
+    drawing.fillRect(149, 249, 40, 35);
+    drawing.strokeStyle = "#7d877b";
+    drawing.globalAlpha = 0.45;
+    drawing.lineWidth = 2;
+    drawing.strokeRect(67, 249, 40, 35);
+    drawing.strokeRect(149, 249, 40, 35);
+    drawing.globalAlpha = 1;
+    drawing.fillStyle = "#a9aa91";
+    drawing.globalAlpha = 0.72;
+    drawing.fillRect(82, 261, 10, 3);
+    drawing.fillRect(164, 261, 10, 3);
+    drawing.globalAlpha = 1;
+  } else {
+    drawing.strokeStyle = "#556057";
+    drawing.globalAlpha = 0.42;
+    drawing.lineWidth = 2;
+    drawing.beginPath();
+    drawing.moveTo(128, 212);
+    drawing.lineTo(128, 353);
+    drawing.moveTo(85, 240);
+    drawing.quadraticCurveTo(128, 256, 171, 240);
+    drawing.stroke();
+    drawing.globalAlpha = 1;
+  }
+
+  drawing.fillStyle = "#090d0a";
+  drawing.fillRect(50, 347, 156, 17);
+  drawing.fillStyle = "#69736a";
+  drawing.globalAlpha = 0.68;
+  drawing.fillRect(115, 350, 27, 10);
+  drawing.fillStyle = "#212922";
+  drawing.fillRect(119, 352, 19, 6);
+  drawing.globalAlpha = 1;
+
+  const armOffset = swing * 13;
+  drawing.fillStyle = cloth;
+  drawing.beginPath();
+  drawing.moveTo(42, 202);
+  drawing.quadraticCurveTo(25, 227, 41 - armOffset, 295);
+  drawing.lineTo(58 - armOffset, 326);
+  drawing.lineTo(84, 310);
+  drawing.lineTo(74, 237);
+  drawing.closePath();
+  drawing.fill();
+  drawing.beginPath();
+  drawing.moveTo(214, 202);
+  drawing.quadraticCurveTo(231, 228, 216 + armOffset, 292);
+  drawing.lineTo(204 + armOffset, 323);
+  drawing.lineTo(180, 307);
+  drawing.lineTo(184, 238);
+  drawing.closePath();
+  drawing.fill();
+  drawing.strokeStyle = "#838d81";
+  drawing.globalAlpha = 0.25;
+  drawing.lineWidth = 3;
+  drawing.beginPath();
+  drawing.moveTo(45, 216);
+  drawing.lineTo(55 - armOffset, 292);
+  drawing.moveTo(210, 216);
+  drawing.lineTo(208 + armOffset, 290);
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  drawing.fillStyle = "#171e19";
+  drawing.beginPath();
+  drawing.ellipse(51 - armOffset, 326, 16, 19, -0.22, 0, Math.PI * 2);
+  drawing.ellipse(205 + armOffset, 323, 16, 19, 0.22, 0, Math.PI * 2);
+  drawing.fill();
+  drawing.strokeStyle = "#7a8378";
+  drawing.globalAlpha = 0.22;
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+
+  if (!back) {
+    drawing.fillStyle = "#111713";
+    drawing.fillRect(156, 224, 37, 45);
+    drawing.strokeStyle = "#899184";
+    drawing.globalAlpha = 0.52;
+    drawing.lineWidth = 2;
+    drawing.strokeRect(156, 224, 37, 45);
+    drawing.globalAlpha = 1;
+    drawing.fillStyle = "#a83b32";
+    drawing.fillRect(183, 232, 5, 5);
+    drawing.fillStyle = "rgba(201,56,45,.28)";
+    drawing.beginPath();
+    drawing.arc(185.5, 234.5, 10, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.strokeStyle = "#889285";
+    drawing.globalAlpha = 0.48;
+    drawing.lineWidth = 2;
+    drawing.beginPath();
+    drawing.moveTo(168, 224);
+    drawing.lineTo(166, 207);
+    drawing.lineTo(171, 196);
+    drawing.stroke();
+    drawing.globalAlpha = 1;
+    drawing.fillStyle = "#8e9587";
+    drawing.fillRect(157, 271, 34, 2);
+  }
+
+  const headX = side ? 139 : 128;
+  const headGradient = drawing.createLinearGradient(headX - 36, 80, headX + 30, 165);
+  headGradient.addColorStop(0, "#39413a");
+  headGradient.addColorStop(0.48, "#181e19");
+  headGradient.addColorStop(1, "#080b09");
+  drawing.fillStyle = headGradient;
+  drawing.beginPath();
+  drawing.moveTo(headX - 31, 106);
+  drawing.quadraticCurveTo(headX - 29, 76, headX - 4, 71);
+  drawing.quadraticCurveTo(headX + 27, 70, headX + 32, 103);
+  drawing.lineTo(headX + 25, 145);
+  drawing.quadraticCurveTo(headX + 3, 169, headX - 20, 150);
+  drawing.closePath();
+  drawing.fill();
+
+  if (!back) {
+    const faceShade = drawing.createLinearGradient(headX - 20, 0, headX + 24, 0);
+    faceShade.addColorStop(0, "rgba(185,194,181,.2)");
+    faceShade.addColorStop(0.4, "rgba(139,148,137,.06)");
+    faceShade.addColorStop(1, "rgba(0,0,0,.42)");
+    drawing.fillStyle = faceShade;
+    drawing.beginPath();
+    drawing.moveTo(headX - 19, 110);
+    drawing.quadraticCurveTo(headX + 4, 105, headX + 24, 112);
+    drawing.lineTo(headX + 20, 145);
+    drawing.quadraticCurveTo(headX + 2, 159, headX - 15, 145);
+    drawing.closePath();
+    drawing.fill();
+    drawing.strokeStyle = "rgba(192,202,190,.28)";
+    drawing.lineWidth = 1.5;
+    drawing.beginPath();
+    drawing.moveTo(headX - 18, 121);
+    drawing.lineTo(headX - 4, 119);
+    drawing.lineTo(headX + 1, 123);
+    drawing.lineTo(headX + 13, 120);
+    drawing.lineTo(headX + 22, 123);
+    drawing.stroke();
+    drawing.strokeStyle = "rgba(220,232,226,.24)";
+    drawing.beginPath();
+    drawing.moveTo(headX + 2, 122);
+    drawing.lineTo(headX - 1, 137);
+    drawing.lineTo(headX + 5, 139);
+    drawing.moveTo(headX - 4, 148);
+    drawing.quadraticCurveTo(headX + 3, 151, headX + 10, 147);
+    drawing.stroke();
+  } else {
+    drawing.strokeStyle = "rgba(145,155,145,.24)";
+    drawing.lineWidth = 2;
+    drawing.beginPath();
+    drawing.moveTo(headX - 20, 122);
+    drawing.quadraticCurveTo(headX, 132, headX + 20, 122);
+    drawing.stroke();
+  }
+
+  const cap = drawing.createLinearGradient(0, 48, 0, 106);
+  cap.addColorStop(0, "#535d52");
+  cap.addColorStop(0.35, "#252d27");
+  cap.addColorStop(1, "#090d0a");
+  drawing.fillStyle = cap;
+  drawing.beginPath();
+  drawing.moveTo(headX - 43, 91);
+  drawing.quadraticCurveTo(headX - 39, 51, headX, 48);
+  drawing.quadraticCurveTo(headX + 40, 51, headX + 43, 91);
+  drawing.lineTo(headX + 29, 101);
+  drawing.quadraticCurveTo(headX, 91, headX - 29, 101);
+  drawing.closePath();
+  drawing.fill();
+  drawing.strokeStyle = "rgba(190,201,187,.36)";
+  drawing.lineWidth = 2;
+  drawing.beginPath();
+  drawing.moveTo(headX - 44, 91);
+  drawing.quadraticCurveTo(headX, 80, headX + 44, 91);
+  drawing.stroke();
+  drawing.fillStyle = "#a2a691";
+  drawing.globalAlpha = back ? 0.2 : 0.7;
+  drawing.beginPath();
+  drawing.arc(headX, 76, 5, 0, Math.PI * 2);
+  drawing.fill();
+  drawing.globalAlpha = 1;
+  drawing.fillStyle = "#151a16";
+  drawing.beginPath();
+  drawing.ellipse(headX, 96, 50, 9, 0, 0, Math.PI * 2);
+  drawing.fill();
+  drawing.strokeStyle = "rgba(196,204,190,.33)";
+  drawing.lineWidth = 2;
+  drawing.beginPath();
+  drawing.ellipse(headX, 94, 51, 8, 0, Math.PI * 1.05, Math.PI * 1.95);
+  drawing.stroke();
+
+  if (!back) {
+    drawing.fillStyle = "#18201a";
+    drawing.beginPath();
+    drawing.moveTo(headX - 11, 99);
+    drawing.lineTo(headX + 11, 99);
+    drawing.lineTo(headX + 7, 150);
+    drawing.lineTo(headX - 8, 150);
+    drawing.closePath();
+    drawing.fill();
+  }
+
+  if (view === "side") {
+    drawing.fillStyle = "#222a24";
+    drawing.fillRect(194, 235, 14, 41);
+    drawing.strokeStyle = "#788276";
+    drawing.globalAlpha = 0.4;
+    drawing.strokeRect(194, 235, 14, 41);
+    drawing.globalAlpha = 1;
+  }
+
+  if (back) {
+    drawing.fillStyle = "#747d70";
+    drawing.globalAlpha = 0.26;
+    drawing.fillRect(176, 286, 6, 3);
+    drawing.globalAlpha = 1;
+  }
+
+  const flashlightX = 196 + swing * 2;
+  drawing.fillStyle = "#111713";
+  drawing.beginPath();
+  drawing.moveTo(flashlightX + 6, 307);
+  drawing.lineTo(flashlightX + 43, 307);
+  drawing.quadraticCurveTo(flashlightX + 49, 307, flashlightX + 49, 314.5);
+  drawing.quadraticCurveTo(flashlightX + 49, 322, flashlightX + 43, 322);
+  drawing.lineTo(flashlightX + 6, 322);
+  drawing.quadraticCurveTo(flashlightX, 322, flashlightX, 314.5);
+  drawing.quadraticCurveTo(flashlightX, 307, flashlightX + 6, 307);
+  drawing.closePath();
+  drawing.fill();
+  drawing.strokeStyle = "#a1a794";
+  drawing.globalAlpha = 0.6;
+  drawing.lineWidth = 2;
+  drawing.beginPath();
+  drawing.ellipse(flashlightX + 43, 314.5, 6, 8, 0, 0, Math.PI * 2);
+  drawing.stroke();
+  drawing.globalAlpha = 1;
+  for (let ridge = 0; ridge < 4; ridge += 1) {
+    drawing.strokeStyle = "#70796d";
+    drawing.globalAlpha = 0.4;
+    drawing.beginPath();
+    drawing.moveTo(flashlightX + 7 + ridge * 5, 308);
+    drawing.lineTo(flashlightX + 7 + ridge * 5, 321);
+    drawing.stroke();
+  }
+  drawing.globalAlpha = 1;
+
+  for (let index = 0; index < 280; index += 1) {
+    const x = (index * 73) % 256;
+    const y = (index * 137) % 512;
+    drawing.fillStyle = index % 3 ? "rgba(208,216,201,.025)" : "rgba(0,0,0,.08)";
+    drawing.fillRect(x, y, 1, 1);
+  }
+
+  const lamp = back
+    ? { x: 224, y: 318, visible: false, intensity: 0.08 }
+    : { x: 239 + swing * 2, y: 314, visible: true, intensity: 1 };
+  const radio = back ? { x: 78, y: 250 } : { x: 185, y: 235 };
+  return {
+    canvas,
+    width: canvas.width,
+    height: canvas.height,
+    pixels: new Uint32Array(drawing.getImageData(0, 0, canvas.width, canvas.height).data.buffer),
+    lamp,
+    radio
+  };
+}
+
+/* 預先產生正面、側面與背面步態影格，遊戲中只挑選快取像素 */
+function createGuardSprites() {
+  return {
+    frontIdle: createGuardFrame("front", 0, false),
+    frontStepA: createGuardFrame("front", 0, true),
+    frontStepB: createGuardFrame("front", 1, true),
+    sideStepA: createGuardFrame("side", 0, true),
+    sideStepB: createGuardFrame("side", 1, true),
+    sideIdle: createGuardFrame("side", 0, false),
+    backStepA: createGuardFrame("back", 0, true),
+    backStepB: createGuardFrame("back", 1, true),
+    backIdle: createGuardFrame("back", 0, false)
+  };
+}
+
+/* 以漸層、柔邊陰影與細微顆粒合成兩種非血腥近距離臉孔 */
+function createRearFaceSprites() {
+  const createFace = (instructor) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 384;
+    canvas.height = 384;
+    const drawing = canvas.getContext("2d");
+    drawing.translate(192, 192);
+    drawing.rotate(instructor ? -0.025 : 0.075);
+    const halo = drawing.createRadialGradient(-34, -72, 15, 0, 0, 230);
+    halo.addColorStop(0, "#b8beb6");
+    halo.addColorStop(0.28, "#697067");
+    halo.addColorStop(0.68, "#252b25");
+    halo.addColorStop(1, "#0d110e");
+    drawing.fillStyle = halo;
+    drawing.beginPath();
+    drawing.moveTo(-137, -130);
+    drawing.bezierCurveTo(-111, -181, -51, -193, 13, -178);
+    drawing.bezierCurveTo(107, -175, 150, -101, 143, -13);
+    drawing.bezierCurveTo(137, 69, 119, 153, 66, 185);
+    drawing.bezierCurveTo(13, 216, -84, 190, -120, 122);
+    drawing.bezierCurveTo(-157, 55, -171, -65, -137, -130);
+    drawing.fill();
+
+    const cheek = drawing.createRadialGradient(-39, 8, 8, -20, 14, 146);
+    cheek.addColorStop(0, "rgba(210,216,207,.34)");
+    cheek.addColorStop(0.38, "rgba(140,148,138,.12)");
+    cheek.addColorStop(1, "rgba(0,0,0,.42)");
+    drawing.fillStyle = cheek;
+    drawing.beginPath();
+    drawing.moveTo(-126, -83);
+    drawing.bezierCurveTo(-79, -111, 28, -117, 124, -62);
+    drawing.lineTo(105, 106);
+    drawing.bezierCurveTo(36, 164, -57, 150, -119, 87);
+    drawing.closePath();
+    drawing.fill();
+
+    if (instructor) {
+      const hat = drawing.createLinearGradient(0, -210, 0, -94);
+      hat.addColorStop(0, "#495148");
+      hat.addColorStop(0.42, "#1b211c");
+      hat.addColorStop(1, "#080b09");
+      drawing.fillStyle = hat;
+      drawing.beginPath();
+      drawing.moveTo(-160, -115);
+      drawing.bezierCurveTo(-143, -213, -82, -231, 0, -226);
+      drawing.bezierCurveTo(86, -230, 148, -199, 161, -116);
+      drawing.quadraticCurveTo(0, -147, -160, -115);
+      drawing.fill();
+      drawing.strokeStyle = "rgba(210,220,207,.34)";
+      drawing.lineWidth = 4;
+      drawing.beginPath();
+      drawing.moveTo(-161, -115);
+      drawing.quadraticCurveTo(0, -151, 161, -116);
+      drawing.stroke();
+      drawing.fillStyle = "rgba(218,227,217,.46)";
+      drawing.beginPath();
+      drawing.arc(0, -165, 9, 0, Math.PI * 2);
+      drawing.fill();
+    }
+
+    for (const [x, y, scale] of [[-60, -26, 1], [51, -18, 0.76]]) {
+      const socket = drawing.createRadialGradient(x, y, 2, x, y, 58);
+      socket.addColorStop(0, "#050706");
+      socket.addColorStop(0.62, "#121713");
+      socket.addColorStop(1, "rgba(9,12,10,0)");
+      drawing.fillStyle = socket;
+      drawing.beginPath();
+      drawing.ellipse(x, y, 58, 38, x < 0 ? -0.08 : 0.1, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = instructor ? "rgba(220,232,226,.7)" : "rgba(220,232,226,.82)";
+      drawing.globalAlpha = 0.64;
+      drawing.beginPath();
+      drawing.ellipse(x + (x < 0 ? 8 : -7), y + 3, 2.4 * scale, 1.8 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.globalAlpha = 1;
+    }
+
+    const nose = drawing.createLinearGradient(-18, -15, 23, 75);
+    nose.addColorStop(0, "rgba(220,227,218,.36)");
+    nose.addColorStop(0.48, "rgba(150,160,148,.18)");
+    nose.addColorStop(1, "rgba(7,10,8,.6)");
+    drawing.fillStyle = nose;
+    drawing.beginPath();
+    drawing.moveTo(-12, -6);
+    drawing.bezierCurveTo(-20, 31, -42, 68, -22, 76);
+    drawing.quadraticCurveTo(2, 83, 20, 69);
+    drawing.bezierCurveTo(4, 42, 9, 12, 8, -2);
+    drawing.closePath();
+    drawing.fill();
+
+    drawing.strokeStyle = "rgba(5,7,6,.86)";
+    drawing.lineWidth = 8;
+    drawing.beginPath();
+    drawing.moveTo(-43, 111);
+    drawing.quadraticCurveTo(1, 94, 50, 113);
+    drawing.stroke();
+    drawing.strokeStyle = "rgba(186,196,184,.16)";
+    drawing.lineWidth = 2;
+    drawing.beginPath();
+    drawing.moveTo(-113, 12);
+    drawing.quadraticCurveTo(-78, 4, -52, 16);
+    drawing.moveTo(39, 13);
+    drawing.quadraticCurveTo(83, 0, 118, 19);
+    drawing.stroke();
+
+    const edge = drawing.createRadialGradient(0, -12, 97, 0, 0, 218);
+    edge.addColorStop(0, "rgba(0,0,0,0)");
+    edge.addColorStop(0.72, "rgba(0,0,0,.12)");
+    edge.addColorStop(1, "rgba(0,0,0,.88)");
+    drawing.fillStyle = edge;
+    drawing.fillRect(-192, -192, 384, 384);
+    for (let index = 0; index < 1650; index += 1) {
+      const x = ((index * 131) % 384) - 192;
+      const y = ((index * 197) % 384) - 192;
+      drawing.fillStyle = index % 4 ? "rgba(221,230,218,.025)" : "rgba(0,0,0,.07)";
+      drawing.fillRect(x, y, 1.2, 1.2);
+    }
+    return canvas;
+  };
+  return { student: createFace(false), instructor: createFace(true) };
+}
+
+/* 依裝置尺寸配置離屏射線畫布與主畫布像素密度 */
+function resizeCanvas() {
+  const bounds = canvas.getBoundingClientRect();
+  if (bounds.width <= 0 || bounds.height <= 0) return;
+  pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  viewportWidth = bounds.width;
+  viewportHeight = bounds.height;
+  canvas.width = Math.round(viewportWidth * pixelRatio);
+  canvas.height = Math.round(viewportHeight * pixelRatio);
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  createGrainOverlay();
+  resizeRenderBuffer();
+}
+
+/* 等瀏覽器完成方向與可視區更新後再調整畫布尺寸 */
+function scheduleResizeCanvas() {
+  window.clearTimeout(resizeTimeout);
+  resizeTimeout = window.setTimeout(() => {
+    window.requestAnimationFrame(resizeCanvas);
+  }, 90);
+}
+
+/* 獨立調整射線緩衝區，動態解析度變化不重設顯示畫布 */
+function resizeRenderBuffer() {
+  if (viewportWidth <= 0 || viewportHeight <= 0) return;
+  const deviceLimit = 1100 / Math.max(viewportWidth, viewportHeight, 1);
+  const effectiveScale = Math.min(renderScale, deviceLimit);
+  renderWidth = Math.max(120, Math.round(viewportWidth * effectiveScale));
+  renderHeight = Math.max(200, Math.round(viewportHeight * effectiveScale));
+  if (!renderCanvas) {
+    renderCanvas = document.createElement("canvas");
+    renderContext = renderCanvas.getContext("2d", { alpha: false });
+  }
+  if (renderCanvas.width !== renderWidth || renderCanvas.height !== renderHeight) {
+    renderCanvas.width = renderWidth;
+    renderCanvas.height = renderHeight;
+  }
+  renderContext.imageSmoothingEnabled = false;
+  frameImage = renderContext.createImageData(renderWidth, renderHeight);
+  framePixels = new Uint32Array(frameImage.data.buffer);
+  zBuffer = new Float32Array(renderWidth);
+  if (lightGrid.length <= 1) {
+    lightGridWidth = MAP_COLUMNS * GAME_CONFIG.lightGridResolution;
+    lightGridHeight = MAP_ROWS * GAME_CONFIG.lightGridResolution;
+    lightGrid = new Float32Array(lightGridWidth * lightGridHeight);
+  }
+  flashlightDirty = true;
+}
+
+/* 讀取環繞材質 UV 座標的單一 RGBA 像素 */
+function sampleTexture(texture, x, y) {
+  const px = ((Math.floor(x) % texture.width) + texture.width) % texture.width;
+  const py = ((Math.floor(y) % texture.height) + texture.height) % texture.height;
+  return texture.pixels[py * texture.width + px];
+}
+
+/* 以教官位置發射少量 DDA 光束，快取每格可見的手電筒照度 */
+function buildFlashlightGrid() {
+  const yawDelta = Math.abs(Math.atan2(
+    Math.sin(guard.yaw - lastLightYaw),
+    Math.cos(guard.yaw - lastLightYaw)
+  ));
+  if (!flashlightDirty && Math.hypot(guard.x - lastLightX, guard.y - lastLightY) < 0.24 &&
+      yawDelta < 0.14) return;
+  lightGrid.fill(0);
+  const resolution = GAME_CONFIG.lightGridResolution;
+  const alertLevel = Math.max(0, guard.alertLevel || 0);
+  const beamAngle = Math.min(
+    Math.min(GAME_CONFIG.flashlightAngle, GAME_CONFIG.guardVisionAngle) + alertLevel * 0.07,
+    Math.PI * 0.48
+  );
+  const beamRange = GAME_CONFIG.flashlightRange + alertLevel * 0.25;
+  const halfAngle = beamAngle / 2;
+  const rayCount = 40;
+
+  const illuminate = (worldX, worldY, intensity) => {
+    const gridX = Math.floor(worldX * resolution);
+    const gridY = Math.floor(worldY * resolution);
+    for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+      for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+        const x = gridX + offsetX;
+        const y = gridY + offsetY;
+        if (x < 0 || y < 0 || x >= lightGridWidth || y >= lightGridHeight) continue;
+        const falloff = offsetX === 0 && offsetY === 0 ? 1 :
+          offsetX === 0 || offsetY === 0 ? 0.62 : 0.38;
+        const index = y * lightGridWidth + x;
+        lightGrid[index] = Math.max(lightGrid[index], intensity * falloff);
+      }
+    }
+  };
+
+  for (let rayIndex = 0; rayIndex < rayCount; rayIndex += 1) {
+    const fraction = rayIndex / Math.max(1, rayCount - 1);
+    const angle = guard.yaw - halfAngle + fraction * beamAngle;
+    const ray = castRay(guard, angle, beamRange);
+    const endDistance = ray.hit ? ray.distance : beamRange;
+    for (let distance = 0.12; distance <= endDistance; distance += 0.17) {
+      const falloff = Math.max(0, 1 - distance / beamRange);
+      const intensity = falloff * falloff * 0.94;
+      illuminate(guard.x + Math.cos(angle) * distance, guard.y + Math.sin(angle) * distance, intensity);
+    }
+    if (ray.hit) illuminate(ray.hitX, ray.hitY, Math.max(0.34, 1 - endDistance / beamRange));
+  }
+  lastLightX = guard.x;
+  lastLightY = guard.y;
+  lastLightYaw = guard.yaw;
+  flashlightDirty = false;
+}
+
+/* 以雙線性插值平滑查詢快取光格，避免光束邊緣呈現方塊 */
+function sampleFlashlight(worldX, worldY) {
+  const resolution = GAME_CONFIG.lightGridResolution;
+  const gridX = Math.max(0, Math.min(lightGridWidth - 1, worldX * resolution - 0.5));
+  const gridY = Math.max(0, Math.min(lightGridHeight - 1, worldY * resolution - 0.5));
+  const x0 = Math.floor(gridX);
+  const y0 = Math.floor(gridY);
+  const x1 = Math.min(lightGridWidth - 1, x0 + 1);
+  const y1 = Math.min(lightGridHeight - 1, y0 + 1);
+  const xBlend = gridX - x0;
+  const yBlend = gridY - y0;
+  const top = lightGrid[y0 * lightGridWidth + x0] * (1 - xBlend) +
+    lightGrid[y0 * lightGridWidth + x1] * xBlend;
+  const bottom = lightGrid[y1 * lightGridWidth + x0] * (1 - xBlend) +
+    lightGrid[y1 * lightGridWidth + x1] * xBlend;
+  return top * (1 - yBlend) + bottom * yBlend;
+}
+
+/* 一次計算表面照度，讓同一面牆的垂直像素共用 DDA 光照結果 */
+function calculateSurfaceLight(distance, worldX, worldY) {
+  const flashlight = sampleFlashlight(worldX, worldY);
+  const fogIndex = Math.max(0, Math.min(fogLut.length - 1, Math.round(distance * 64)));
+  const exitDistance = Math.abs(exitPosition.x - worldX) + Math.abs(exitPosition.y - worldY);
+  const exitIndex = Math.max(0, Math.min(exitGlowLut.length - 1, Math.round(exitDistance * 64)));
+  const playerDistanceApprox = Math.max(0, distance - 0.35);
+  const nearVision = (0.024 + fogLut[fogIndex] +
+    0.075 * Math.max(0, 1 - playerDistanceApprox / 1.4)) * frameAmbientScale;
+  const exitGlow = exitGlowLut[exitIndex];
+  const flash = frameFlashAmount;
+  const previewBoost = running ? 1 : 1.35;
+  const darkAfterFlash = darkAfterFlashTimer > 0 ? 0.42 : 1;
+  const baseLight = Math.min(1, (nearVision + exitGlow) * darkAfterFlash * previewBoost + flash * 0.95);
+  return {
+    baseLight,
+    warm: flashlight * 0.94 * previewBoost,
+    cold: flash * 0.82,
+    flash,
+    exitGlow,
+    signFlicker: frameSignFlicker
+  };
+}
+
+/* 將材質色彩轉成極暗環境、直射暖光與回音冷光的最終像素 */
+function shadePixel(color, light, exitSign = false) {
+  const red = color & 255;
+  const green = (color >>> 8) & 255;
+  const blue = (color >>> 16) & 255;
+  if (exitSign) {
+    const signLight = Math.min(1, 0.3 * light.signFlicker +
+      light.warm * 0.9 + light.flash * 0.85);
+    return packColor(
+      Math.round(32 * signLight),
+      Math.round(220 * signLight),
+      Math.round(90 * signLight)
+    );
+  }
+
+  return packColor(
+    Math.min(255, Math.round(red * light.baseLight + light.warm * 140 + light.cold * 22)),
+    Math.min(255, Math.round(green * light.baseLight + light.warm * 103 + light.cold * 35 + light.exitGlow * 160)),
+    Math.min(255, Math.round(blue * light.baseLight + light.warm * 40 + light.cold * 52))
+  );
+}
+
+/* 將同一射線的地板或天花板像素塊寫入 ImageData 緩衝區 */
+function writePixelBlock(screenX, screenY, color, rowLimit = renderHeight) {
+  for (let offsetY = 0; offsetY < FLOOR_STEP && screenY + offsetY < rowLimit; offsetY += 1) {
+    const row = (screenY + offsetY) * renderWidth;
+    for (let offsetX = 0; offsetX < RAY_STEP && screenX + offsetX < renderWidth; offsetX += 1) {
+      framePixels[row + screenX + offsetX] = color;
+    }
+  }
+}
+
+/* 以水平掃描線逐列步進地板與天花板世界座標 */
+function drawFloorAndCeiling(horizon, focalLength) {
+  const directionX = Math.cos(player.yaw);
+  const directionY = Math.sin(player.yaw);
+  const planeX = -directionY * Math.tan(player.fov / 2);
+  const planeY = directionX * Math.tan(player.fov / 2);
+
+  const drawRows = (startY, endY, direction, surface) => {
+    for (let y = startY; direction > 0 ? y < endY : y >= endY; y += direction * FLOOR_STEP) {
+      const verticalDistance = direction > 0 ? y - horizon : horizon - y;
+      const height = surface === "floor"
+        ? player.eyeHeight
+        : GAME_CONFIG.ceilingHeight - player.eyeHeight;
+      const distance = Math.min(32, height * focalLength / Math.max(1, verticalDistance));
+      const startX = player.x + (directionX - planeX) * distance;
+      const startYWorld = player.y + (directionY - planeY) * distance;
+      const stepX = (planeX * 2 * distance) / renderWidth;
+      const stepY = (planeY * 2 * distance) / renderWidth;
+      let worldX = startX;
+      let worldY = startYWorld;
+
+      for (let x = 0; x < renderWidth; x += RAY_STEP) {
+        const light = calculateSurfaceLight(
+          distance + (surface === "ceiling" ? 1.4 : 0),
+          worldX,
+          worldY
+        );
+        const texture = surface === "floor" ? textures.floor : textures.ceiling;
+        const color = shadePixel(
+          sampleTexture(texture, worldX * texture.width, worldY * texture.height),
+          light
+        );
+        writePixelBlock(
+          x,
+          y,
+          color,
+          surface === "ceiling" ? Math.floor(horizon) : renderHeight
+        );
+        worldX += stepX * RAY_STEP;
+        worldY += stepY * RAY_STEP;
+      }
+    }
+  };
+
+  drawRows(Math.max(1, Math.floor(horizon) + 1), renderHeight, 1, "floor");
+  drawRows(Math.min(renderHeight - 1, Math.floor(horizon) - 1), 0, -1, "ceiling");
+}
+
+/* 依磁磚類型選取灰泥牆、混凝土柱或實體門窗材質 */
+function textureForTile(tile) {
+  if (tile === "P") return textures.pillar;
+  if (tile === "E") return textures.exit;
+  if (tile === "D") return textures.door;
+  if (tile === "V") return textures.window;
+  return textures.wall;
+}
+
+/* 射線投射主體：畫出牆面切片並將深度寫入 Z-Buffer */
+function drawRaycastScene() {
+  const width = renderWidth;
+  const height = renderHeight;
+  const focalLength = width / (2 * Math.tan(player.fov / 2));
+  projection = focalLength;
+  const bob = player.moving ? Math.sin(player.bobPhase) * GAME_CONFIG.bobAmount * focalLength : 0;
+  const horizon = height * 0.5 + bob;
+  frameFlashAmount = coldFlashTimer > 0 ? (reducedScaresActive() ? 0.34 : 1) : 0;
+  frameAmbientScale = powerCutTimer > 0 ? 0.48 : 1;
+  frameSignFlicker = Math.sin(visualTime * 2.4) > 0.88 ? 0.95 : 0.34;
+  buildFlashlightGrid();
+  framePixels.fill(packColor(0, 0, 0));
+  drawFloorAndCeiling(horizon, focalLength);
+
+  for (let screenX = 0; screenX < width; screenX += RAY_STEP) {
+    const cameraX = (2 * (screenX + RAY_STEP / 2)) / width - 1;
+    const rayAngle = player.yaw + Math.atan(cameraX * Math.tan(player.fov / 2));
+    const ray = castRay(player, rayAngle, 32);
+    const perpendicularDistance = Math.max(0.08, ray.distance * Math.cos(rayAngle - player.yaw));
+    for (let offset = 0; offset < RAY_STEP && screenX + offset < width; offset += 1) {
+      zBuffer[screenX + offset] = perpendicularDistance;
+    }
+    if (!ray.hit) continue;
+
+    const top = horizon - (player.eyeHeight * focalLength) / perpendicularDistance;
+    const bottom = horizon + ((GAME_CONFIG.wallHeight - player.eyeHeight) * focalLength) / perpendicularDistance;
+    const texture = textureForTile(ray.tile);
+    const textureX = Math.max(0, Math.min(texture.width - 1, Math.floor(ray.wallU * texture.width)));
+    const wallLight = calculateSurfaceLight(perpendicularDistance, ray.hitX, ray.hitY);
+    const poster = ray.tile === "#" ? posterFaceForRay(ray, rayAngle) : null;
+    const firstY = Math.max(0, Math.floor(top));
+    const lastY = Math.min(height - 1, Math.ceil(bottom));
+    for (let screenY = firstY; screenY <= lastY; screenY += 1) {
+      const textureV = (screenY + 0.5 - top) / Math.max(1, bottom - top);
+      const textureY = Math.max(0, Math.min(
+        texture.height - 1,
+        Math.floor(textureV * texture.height)
+      ));
+      const exitSign = ray.tile === "E" && textureY >= 14 && textureY <= 58 &&
+        textureX >= 58 && textureX <= 198;
+      const posterPixel = poster ? samplePosterPixel(poster, ray.wallU, textureV, wallLight) : null;
+      const pixel = posterPixel ?? shadePixel(sampleTexture(texture, textureX, textureY), wallLight, exitSign);
+      const row = screenY * width;
+      for (let offset = 0; offset < RAY_STEP && screenX + offset < width; offset += 1) {
+        framePixels[row + screenX + offset] = pixel;
+      }
+    }
+  }
+
+  drawGuardSprite(horizon, focalLength);
+  renderContext.putImageData(frameImage, 0, 0);
+  drawCornerPhantom();
+  drawGuardFlashlightPoint();
+  drawGuardRadioLed();
+  drawFlashlightGlare(horizon);
+}
+
+/* 依教官與玩家相對角度挑選多視角步態，並投影成深度裁切立繪 */
+function drawGuardSprite(horizon, focalLength) {
+  const dx = guard.x - player.x;
+  const dy = guard.y - player.y;
+  const distance = Math.hypot(dx, dy);
+  let relativeAngle = Math.atan2(dy, dx) - player.yaw;
+  relativeAngle = Math.atan2(Math.sin(relativeAngle), Math.cos(relativeAngle));
+  guardGlowPoint = null;
+  guardRadioPoint = null;
+  if (distance < 0.2 || Math.abs(relativeAngle) > player.fov * 0.72) return;
+
+  const perpendicularDistance = Math.max(0.18, distance * Math.cos(relativeAngle));
+  const centerX = renderWidth / 2 + Math.tan(relativeAngle) * focalLength;
+  const caughtProgress = caughtSequenceTimer >= 0
+    ? 1 - caughtSequenceTimer / GAME_CONFIG.caughtSequenceDuration
+    : 0;
+  const zoom = caughtSequenceTimer >= 0 ? 1 + caughtProgress * 2.4 : 1;
+  const baseHeight = (focalLength * 1.82) / perpendicularDistance;
+  const spriteHeight = baseHeight * zoom;
+  const spriteWidth = spriteHeight * 0.5;
+  const bottom = horizon + player.eyeHeight * focalLength / perpendicularDistance;
+  const chestAnchor = bottom - baseHeight * 0.54;
+  const top = chestAnchor - spriteHeight * 0.5;
+  const firstX = Math.max(0, Math.floor(centerX - spriteWidth / 2));
+  const lastX = Math.min(renderWidth - 1, Math.ceil(centerX + spriteWidth / 2));
+  const guardToPlayer = Math.atan2(player.y - guard.y, player.x - guard.x);
+  const facingDifference = Math.atan2(
+    Math.sin(guardToPlayer - guard.yaw),
+    Math.cos(guardToPlayer - guard.yaw)
+  );
+  const view = Math.abs(facingDifference) > 2.28
+    ? "back"
+    : Math.abs(facingDifference) < 0.64 ? "front" : "side";
+  const frameRate = guard.state === "ALERT" ? 6.8 : guard.state === "NEAR_MISS" ? 1.2 : 3.4;
+  const phase = Math.floor(visualTime * frameRate) % 2;
+  const frameName = view === "front"
+    ? guard.moving ? `frontStep${phase ? "B" : "A"}` : "frontIdle"
+    : view === "back"
+      ? guard.moving ? `backStep${phase ? "B" : "A"}` : "backIdle"
+      : guard.moving ? `sideStep${phase ? "B" : "A"}` : "sideIdle";
+  const sprite = Object.hasOwn(guardSprites, frameName) ? guardSprites[frameName] : null;
+  if (!sprite) return;
+  const mirrored = view === "side" && facingDifference < 0;
+  const inFlashlight = canGuardSeePlayer(guard, player);
+  const lightOnBody = sampleFlashlight(guard.x, guard.y);
+  const flashBoost = coldFlashTimer > 0 ? (reducedScaresActive() ? 0.16 : 0.68) : 0;
+  const previewVisibility = running ? 0 : 0.36;
+  const visibility = Math.min(1,
+    0.095 + lightOnBody * 0.72 + (inFlashlight ? 0.78 : 0) + flashBoost + previewVisibility);
+  const brightness = Math.min(1,
+    0.09 + lightOnBody * 0.65 + (inFlashlight ? 0.82 : 0) + flashBoost + previewVisibility);
+  let visibleColumn = false;
+
+  for (let x = firstX; x <= lastX; x += 1) {
+    if (perpendicularDistance >= zBuffer[x]) continue;
+    visibleColumn = true;
+    const frameX = Math.max(0, Math.min(sprite.width - 1,
+      Math.floor(((x - (centerX - spriteWidth / 2)) / spriteWidth) * sprite.width)));
+    const sourceX = mirrored ? sprite.width - 1 - frameX : frameX;
+    const firstY = Math.max(0, Math.floor(top));
+    const lastY = Math.min(renderHeight - 1, Math.ceil(top + spriteHeight));
+    for (let y = firstY; y <= lastY; y += 1) {
+      const sourceY = Math.max(0, Math.min(
+        sprite.height - 1,
+        Math.floor(((y + 0.5 - top) / Math.max(1, spriteHeight)) * sprite.height)
+      ));
+      const source = sprite.pixels[sourceY * sprite.width + sourceX];
+      const sourceAlpha = (source >>> 24) / 255;
+      if (sourceAlpha <= 0) continue;
+      const alpha = sourceAlpha * visibility;
+      const sourceRed = (source & 255) * brightness;
+      const sourceGreen = ((source >>> 8) & 255) * brightness;
+      const sourceBlue = ((source >>> 16) & 255) * brightness;
+      const index = y * renderWidth + x;
+      const background = framePixels[index];
+      const inverse = 1 - alpha;
+      framePixels[index] = packColor(
+        Math.round(sourceRed * alpha + (background & 255) * inverse),
+        Math.round(sourceGreen * alpha + ((background >>> 8) & 255) * inverse),
+        Math.round(sourceBlue * alpha + ((background >>> 16) & 255) * inverse)
+      );
+    }
+  }
+  if (!visibleColumn) return;
+
+  const lampX = mirrored ? sprite.width - sprite.lamp.x : sprite.lamp.x;
+  const lightX = centerX + (lampX / sprite.width - 0.5) * spriteWidth;
+  const lightY = top + sprite.lamp.y / sprite.height * spriteHeight;
+  const lightColumn = Math.max(0, Math.min(renderWidth - 1, Math.floor(lightX)));
+  if (perpendicularDistance >= zBuffer[lightColumn]) return;
+  guardGlowPoint = {
+    x: lightX,
+    y: lightY,
+    radius: Math.max(5, spriteWidth * 0.14),
+    intensity: visibility * sprite.lamp.intensity,
+    visible: sprite.lamp.visible
+  };
+  const radioX = mirrored ? sprite.width - sprite.radio.x : sprite.radio.x;
+  const radioScreenX = centerX + (radioX / sprite.width - 0.5) * spriteWidth;
+  const radioScreenY = top + sprite.radio.y / sprite.height * spriteHeight;
+  const radioColumn = Math.max(0, Math.min(renderWidth - 1, Math.floor(radioScreenX)));
+  if (perpendicularDistance < zBuffer[radioColumn]) {
+    guardRadioPoint = { x: radioScreenX, y: radioScreenY, intensity: visibility };
+  }
+}
+
+/* 只在遮擋可見的教官手電筒位置繪製微弱暖色光點 */
+function drawGuardFlashlightPoint() {
+  if (!guardGlowPoint) return;
+  const { x, y, radius, intensity, visible } = guardGlowPoint;
+  if (!visible) return;
+  const light = renderContext.createRadialGradient(x, y, 1, x, y, radius);
+  light.addColorStop(0, `rgba(240,191,84,${0.42 * intensity})`);
+  light.addColorStop(1, "rgba(240,191,84,0)");
+  renderContext.save();
+  renderContext.globalCompositeOperation = "screen";
+  renderContext.fillStyle = light;
+  renderContext.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  renderContext.restore();
+}
+
+/* 以教官胸前位置每隔數秒短暫閃爍對講機指示燈 */
+function drawGuardRadioLed() {
+  if (!guardRadioPoint || visualTime % 2.6 > 0.11) return;
+  const { x, y, intensity } = guardRadioPoint;
+  const radius = Math.max(2, 5 * intensity);
+  const glow = renderContext.createRadialGradient(x, y, 0.2, x, y, radius);
+  glow.addColorStop(0, `rgba(201,56,45,${0.72 * intensity})`);
+  glow.addColorStop(1, "rgba(201,56,45,0)");
+  renderContext.save();
+  renderContext.globalCompositeOperation = "screen";
+  renderContext.fillStyle = glow;
+  renderContext.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  renderContext.restore();
+}
+
+/* 以逐欄深度遮擋繪出融入牆角、只露半身的遠方暗影 */
+function drawCornerPhantom() {
+  if (!phantom || phantomTimer <= 0) return;
+  const dx = phantom.x - player.x;
+  const dy = phantom.y - player.y;
+  const distance = Math.hypot(dx, dy);
+  let angle = Math.atan2(dy, dx) - player.yaw;
+  angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+  if (distance < 1 || Math.abs(angle) > player.fov * 0.5) return;
+  const perpendicular = distance * Math.cos(angle);
+  const centerX = renderWidth / 2 + Math.tan(angle) * projection;
+  const height = projection * 1.65 / Math.max(0.1, perpendicular);
+  const top = renderHeight * 0.5 - height * 0.48;
+  const width = height * 0.2;
+  const peekSide = phantom.side || -1;
+  const headCenterX = centerX + peekSide * width * 0.27;
+  const torsoCenterX = centerX - peekSide * width * 0.14;
+  const firstX = Math.max(0, Math.floor(centerX - width * 0.55));
+  const lastX = Math.min(renderWidth - 1, Math.ceil(centerX + width * 0.55));
+  const visibleStrength = Math.min(0.84, 0.38 + Math.max(0, 0.8 - Math.abs(angle)) * 0.46);
+  renderContext.save();
+  renderContext.fillStyle = "#141814";
+  renderContext.globalAlpha = visibleStrength;
+  for (let x = firstX; x <= lastX; x += 1) {
+    if (perpendicular >= zBuffer[x]) continue;
+    const headOffset = (x - headCenterX) / Math.max(1, width * 0.21);
+    if (Math.abs(headOffset) < 1) {
+      const headCurve = Math.sqrt(1 - headOffset * headOffset);
+      const headY = top + height * 0.17;
+      const headHalfHeight = height * 0.095 * headCurve;
+      renderContext.fillRect(x, headY - headHalfHeight, 1, headHalfHeight * 2);
+    }
+
+    const bodyOffset = (x - torsoCenterX) / Math.max(1, width * 0.52);
+    const peekCut = peekSide < 0 ? x > centerX + width * 0.08 : x < centerX - width * 0.08;
+    if (!peekCut && Math.abs(bodyOffset) < 1) {
+      const shoulder = height * (0.23 + Math.abs(bodyOffset) * 0.06);
+      const waist = height * 0.67;
+      const halfWidth = Math.max(1, width * 0.18 * Math.sqrt(1 - bodyOffset * bodyOffset));
+      renderContext.fillRect(x, top + shoulder, 1, waist - shoulder);
+      if (halfWidth > 0) renderContext.fillRect(x, top + waist, 1, height * 0.16);
+    }
+  }
+  renderContext.globalAlpha = visibleStrength * 0.42;
+  renderContext.fillStyle = "#3b4039";
+  const exposedEdge = centerX + peekSide * width * 0.47;
+  const edgeColumn = Math.max(0, Math.min(renderWidth - 1, Math.floor(exposedEdge)));
+  if (perpendicular < zBuffer[edgeColumn]) {
+    renderContext.fillRect(edgeColumn, top + height * 0.27, 1, height * 0.28);
+  }
+  renderContext.restore();
+}
+
+/* 教官直視玩家時加入鎢絲黃光束與強烈的近距離眩光 */
+function drawFlashlightGlare(horizon) {
+  if (!canGuardSeePlayer(guard, player)) return;
+  const distance = Math.hypot(guard.x - player.x, guard.y - player.y);
+  let relativeAngle = Math.atan2(guard.y - player.y, guard.x - player.x) - player.yaw;
+  relativeAngle = Math.atan2(Math.sin(relativeAngle), Math.cos(relativeAngle));
+  if (Math.abs(relativeAngle) > player.fov * 0.82) return;
+  const centerX = renderWidth / 2 + Math.tan(relativeAngle) * projection;
+  renderContext.save();
+  renderContext.globalAlpha = Math.max(0.18, 1 - distance / GAME_CONFIG.flashlightRange) *
+    (reducedScaresActive() ? 0.48 : 1);
+  renderContext.globalCompositeOperation = "screen";
+  renderContext.beginPath();
+  renderContext.moveTo(centerX - 2, horizon - 12);
+  renderContext.lineTo(renderWidth * 0.08, renderHeight);
+  renderContext.lineTo(renderWidth * 0.92, renderHeight);
+  renderContext.lineTo(centerX + 2, horizon - 12);
+  renderContext.closePath();
+  const beam = renderContext.createLinearGradient(centerX, horizon, centerX, renderHeight);
+  beam.addColorStop(0, "#f0bf548c");
+  beam.addColorStop(0.45, "#f0bf542b");
+  beam.addColorStop(1, "#f0bf5408");
+  renderContext.fillStyle = beam;
+  renderContext.fill();
+  const glare = renderContext.createRadialGradient(centerX, horizon + 16, 4, centerX, horizon + 16, renderWidth * 0.5);
+  glare.addColorStop(0, "#f0bf5460");
+  glare.addColorStop(1, "#f0bf5400");
+  renderContext.fillStyle = glare;
+  renderContext.fillRect(0, 0, renderWidth, renderHeight);
+  renderContext.restore();
+}
+
+/* 以純 Canvas 剪影描繪門外月色、操場與校門鐵柵 */
+function drawOutdoorScene(progress) {
+  const reveal = Math.max(0, Math.min(1, progress * 2.8));
+  context.save();
+  context.globalAlpha = reveal;
+  const sky = context.createLinearGradient(0, 0, 0, viewportHeight);
+  sky.addColorStop(0, "#07111c");
+  sky.addColorStop(0.55, "#111b20");
+  sky.addColorStop(1, "#10140f");
+  context.fillStyle = sky;
+  context.fillRect(0, 0, viewportWidth, viewportHeight);
+
+  context.fillStyle = "#dce8e2";
+  context.globalAlpha = reveal * 0.32;
+  context.beginPath();
+  context.arc(viewportWidth * 0.76, viewportHeight * 0.19, Math.min(34, viewportWidth * 0.08), 0, Math.PI * 2);
+  context.fill();
+  context.globalAlpha = reveal;
+
+  context.fillStyle = "#080d0c";
+  context.beginPath();
+  context.moveTo(0, viewportHeight * 0.56);
+  context.lineTo(viewportWidth * 0.12, viewportHeight * 0.48);
+  context.lineTo(viewportWidth * 0.27, viewportHeight * 0.54);
+  context.lineTo(viewportWidth * 0.39, viewportHeight * 0.45);
+  context.lineTo(viewportWidth * 0.62, viewportHeight * 0.52);
+  context.lineTo(viewportWidth * 0.78, viewportHeight * 0.47);
+  context.lineTo(viewportWidth, viewportHeight * 0.55);
+  context.lineTo(viewportWidth, viewportHeight);
+  context.lineTo(0, viewportHeight);
+  context.closePath();
+  context.fill();
+
+  const horizon = viewportHeight * (0.62 + reveal * 0.04);
+  context.strokeStyle = "#66736e";
+  context.lineWidth = 1;
+  for (let x = viewportWidth * 0.12; x < viewportWidth * 0.9; x += viewportWidth / 13) {
+    context.beginPath();
+    context.moveTo(x, horizon - viewportHeight * 0.19);
+    context.lineTo(x, viewportHeight);
+    context.stroke();
+  }
+  context.beginPath();
+  context.moveTo(viewportWidth * 0.1, horizon - viewportHeight * 0.19);
+  context.lineTo(viewportWidth * 0.9, horizon - viewportHeight * 0.19);
+  context.moveTo(viewportWidth * 0.08, horizon - viewportHeight * 0.08);
+  context.lineTo(viewportWidth * 0.92, horizon - viewportHeight * 0.08);
+  context.stroke();
+
+  const lampX = viewportWidth * 0.18;
+  const lampGlow = context.createRadialGradient(
+    lampX,
+    horizon - viewportHeight * 0.26,
+    2,
+    lampX,
+    horizon - viewportHeight * 0.26,
+    viewportWidth * 0.25
+  );
+  lampGlow.addColorStop(0, "#e6bd7360");
+  lampGlow.addColorStop(1, "#e6bd7300");
+  context.fillStyle = lampGlow;
+  context.fillRect(0, 0, viewportWidth, viewportHeight);
+  context.restore();
+
+  if (progress > 0.72) {
+    context.fillStyle = `rgba(0,0,0,${Math.min(0.72, (progress - 0.72) * 2.8)})`;
+    context.fillRect(0, 0, viewportWidth, viewportHeight);
+  }
+}
+
+/* 將高解析度臉影以視角錨點甩入畫面，短暫停留後閃斷消失 */
+function drawRearFaceOverlay() {
+  if (!rearFace || !Object.hasOwn(rearFaceSprites, rearFace.kind)) return;
+  const sprite = rearFaceSprites[rearFace.kind];
+  const swingProgress = Math.min(1, rearFace.elapsed / rearFace.swingDuration);
+  const faceWidth = Math.min(viewportWidth * 0.84, 430);
+  const faceHeight = faceWidth;
+  const angle = Math.atan2(
+    Math.sin(rearFace.anchorYaw - player.yaw),
+    Math.cos(rearFace.anchorYaw - player.yaw)
+  );
+  const angleOffset = Math.tan(angle) * viewportWidth * 0.68;
+  const entryOffset = rearFace.turnSign * viewportWidth * 0.52 * (1 - swingProgress);
+  const jitter = rearFace.phase === "hold" && rearFace.elapsed < rearFace.swingDuration + 0.12
+    ? Math.sin(visualTime * 145) * (reducedScaresActive() ? 0.3 : 1.8)
+    : 0;
+  const centerX = viewportWidth * 0.5 + angleOffset + entryOffset + jitter;
+  const top = viewportHeight * 0.18 + (player.crouching ? viewportHeight * 0.05 : 0);
+  const alpha = rearFace.phase === "flash" ? 0 : reducedScaresActive() ? 0.78 : 1;
+  context.save();
+  context.globalAlpha = alpha;
+  if (rearFace.phase === "hold" && !reducedScaresActive() && rearFace.elapsed < 0.42) {
+    context.globalCompositeOperation = "screen";
+    context.globalAlpha = 0.12;
+    context.drawImage(
+      sprite,
+      centerX - faceWidth / 2 - 3,
+      top,
+      faceWidth,
+      faceHeight
+    );
+    context.globalAlpha = 0.1;
+    context.drawImage(
+      sprite,
+      centerX - faceWidth / 2 + 3,
+      top,
+      faceWidth,
+      faceHeight
+    );
+    context.globalCompositeOperation = "source-over";
+    context.globalAlpha = alpha;
+  }
+  context.drawImage(
+    sprite,
+    centerX - faceWidth / 2,
+    top,
+    faceWidth,
+    faceHeight
+  );
+  if (rearFace.phase === "flash") {
+    context.globalAlpha = reducedScaresActive() ? 0.42 : 0.92;
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, viewportWidth, viewportHeight);
+  }
+  context.restore();
+}
+
+/* 將射線畫面放大至實際螢幕並套用蹲姿微弱鏡頭晃動 */
+function renderFrame() {
+  if (!renderContext || !textures.floor) return;
+  drawRaycastScene();
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  context.imageSmoothingEnabled = true;
+  context.fillStyle = "#040504";
+  context.fillRect(0, 0, viewportWidth, viewportHeight);
+  if (escapeSequenceTimer >= 0) {
+    context.drawImage(renderCanvas, 0, 0, viewportWidth, viewportHeight);
+    drawOutdoorScene(1 - escapeSequenceTimer / GAME_CONFIG.escapeSequenceDuration);
+    return;
+  }
+
+  const caughtProgress = caughtSequenceTimer >= 0
+    ? 1 - caughtSequenceTimer / GAME_CONFIG.caughtSequenceDuration
+    : 0;
+  const shakeScale = reducedScaresActive() ? 0.22 : 1;
+  const shake = caughtSequenceTimer >= 0
+    ? (1 - caughtProgress) * 10 * shakeScale
+    : spotShakeTimer > 0
+      ? (spotShakeTimer / 0.3) * 7 * shakeScale
+      : 0;
+  const unsettled = player.hidden || tension > 0.82;
+  const breath = unsettled
+    ? (Math.sin(visualTime * 2.3) + Math.sin(visualTime * 3.7 + 1.4) * 0.58) * 0.34
+    : 0;
+  const shakeX = Math.sin(elapsed * 91) * shake + breath;
+  const shakeY = Math.cos(elapsed * 73) * shake * 0.65 + Math.sin(visualTime * 1.9) * Math.abs(breath);
+  const nearMissZoom = guard.state === "NEAR_MISS"
+    ? 1.022 + Math.sin(visualTime * 1.7) * 0.008
+    : 1;
+  const sourceWidth = renderWidth / nearMissZoom;
+  const sourceHeight = renderHeight / nearMissZoom;
+  context.drawImage(
+    renderCanvas,
+    (renderWidth - sourceWidth) / 2,
+    (renderHeight - sourceHeight) / 2,
+    sourceWidth,
+    sourceHeight,
+    shakeX,
+    shakeY,
+    viewportWidth,
+    viewportHeight
+  );
+  if (caughtSequenceTimer >= 0 && caughtProgress < 0.18 && !reducedScaresActive()) {
+    context.globalAlpha = 0.14;
+    context.globalCompositeOperation = "screen";
+    context.drawImage(renderCanvas, -3, 0, viewportWidth, viewportHeight);
+    context.globalCompositeOperation = "source-over";
+    context.globalAlpha = 1;
+  }
+
+  if (spotFlashTimer > 0) {
+    const alpha = (spotFlashTimer / (reducedScaresActive() ? 0.12 : 0.22)) *
+      (reducedScaresActive() ? 0.14 : 0.38);
+    context.fillStyle = `rgba(255,248,225,${alpha})`;
+    context.fillRect(0, 0, viewportWidth, viewportHeight);
+  }
+
+  if (caughtSequenceTimer >= 0) {
+    if (caughtProgress < 0.24) {
+      const alpha = (1 - caughtProgress / 0.24) * (reducedScaresActive() ? 0.06 : 0.92);
+      context.fillStyle = `rgba(255,250,231,${alpha})`;
+      context.fillRect(0, 0, viewportWidth, viewportHeight);
+    } else if (caughtProgress > 0.82) {
+      const alpha = (caughtProgress - 0.82) / 0.18;
+      context.fillStyle = `rgba(0,0,0,${alpha})`;
+      context.fillRect(0, 0, viewportWidth, viewportHeight);
+    }
+  }
+
+  drawRearFaceOverlay();
+  const alertAmount = guard.state === "NEAR_MISS"
+    ? 0.22 + Math.sin(visualTime * 1.9) * 0.04
+    : guard.state === "ALERT"
+    ? Math.min(1, 0.2 + guard.detection * 0.42)
+    : guard.state === "SEARCH" ? 0.12 : 0;
+  dangerFx.classList.toggle("visible", alertAmount > 0);
+  dangerFx.classList.toggle("danger-low", alertAmount > 0 && alertAmount <= 0.35);
+  dangerFx.classList.toggle("danger-mid", alertAmount > 0.35 && alertAmount <= 0.7);
+  dangerFx.classList.toggle("danger-high", alertAmount > 0.7);
+}
+
+/* 將搖桿觸控點換算成相對量，並限制到羅盤環的有效半徑 */
+function updateJoystick(event) {
+  const bounds = joystickBase.getBoundingClientRect();
+  const centerX = bounds.left + bounds.width / 2;
+  const centerY = bounds.top + bounds.height / 2;
+  const radius = bounds.width * 0.32;
+  let x = event.clientX - centerX;
+  let y = event.clientY - centerY;
+  const length = Math.hypot(x, y);
+  if (length > radius) {
+    x = (x / length) * radius;
+    y = (y / length) * radius;
+  }
+  joystickInput = { x: x / radius, y: y / radius };
+  joystickBase.classList.toggle("sprinting", Math.hypot(joystickInput.x, joystickInput.y) >= 0.96);
+  const horizontal = Math.abs(joystickInput.x) < 0.22 ? "center" : joystickInput.x < 0 ? "west" : "east";
+  const vertical = Math.abs(joystickInput.y) < 0.22 ? "center" : joystickInput.y < 0 ? "north" : "south";
+  for (const direction of ["north", "south", "east", "west", "north-west", "north-east", "south-west", "south-east"]) {
+    joystickStick.classList.remove(`stick-${direction}`);
+  }
+  if (horizontal !== "center" || vertical !== "center") {
+    joystickStick.classList.add(`stick-${horizontal === "center" ? vertical : vertical === "center" ? horizontal : `${vertical}-${horizontal}`}`);
+  }
+}
+
+/* 短暫顯示無框字幕提示，所有計時由遊戲主迴圈統一管理 */
+function showWhisper(message, duration = 2.2) {
+  whisper.textContent = message;
+  whisperTimer = duration;
+  whisper.classList.add("visible");
+  whisper.classList.remove("narrator");
+}
+
+/* 以固定上限的先進先出佇列保存劇情字幕，避免新事件覆蓋舊訊息 */
+function queueNarration(key, text, delay = 0, bellVariant = null) {
+  if (bellVariant) audio.playSchoolBell(bellVariant);
+  if (queuedStory.length >= 3) return;
+  queuedStory.push({ key, text, delay: Math.max(0, delay) });
+}
+
+/* 顯示劇情字幕並以短暫對講機雜訊提示訊息切入 */
+function deliverNarration() {
+  if (!queuedStory.length) return;
+  const { key, text } = queuedStory.shift();
+  showWhisper(text, key === "caught" ? 2 : 4.2);
+  whisper.classList.add("narrator");
+  audio.playWalkieTalkieBurst("story");
+}
+
+/* 計算玩家身後或肩側的地圖座標，供心理音效定位 */
+function playerRearPosition(distance, lateral = 0) {
+  const forwardX = Math.cos(player.yaw);
+  const forwardY = Math.sin(player.yaw);
+  return {
+    x: player.x - forwardX * distance - forwardY * lateral,
+    y: player.y - forwardY * distance + forwardX * lateral
+  };
+}
+
+/* 只從玩家背後或側面的暗處挑選木門聲源 */
+function chooseDistantDoor() {
+  const candidates = doorPositions.filter((door) => {
+    const dx = door.x - player.x;
+    const dy = door.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 3 || distance > 9) return false;
+    const angle = Math.atan2(dy, dx);
+    const relative = Math.atan2(Math.sin(angle - player.yaw), Math.cos(angle - player.yaw));
+    if (Math.abs(relative) < 0.62) return false;
+
+    const guardDx = door.x - guard.x;
+    const guardDy = door.y - guard.y;
+    const guardDistance = Math.hypot(guardDx, guardDy);
+    const guardAngle = Math.atan2(guardDy, guardDx) - guard.yaw;
+    const guardDifference = Math.atan2(Math.sin(guardAngle), Math.cos(guardAngle));
+    const guardLevel = Math.max(0, guard.alertLevel || 0);
+    const inBeam = guardDistance <= GAME_CONFIG.flashlightRange + guardLevel * 0.25 &&
+      Math.abs(guardDifference) <= (GAME_CONFIG.flashlightAngle + guardLevel * 0.07) / 2 &&
+      hasLineOfSight(guard, door);
+    return !inBeam;
+  });
+  if (!candidates.length) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+/* 找出距離近、準星對準且視線未被遮擋的牆面線索 */
+function findAimedPoster() {
+  let closest = null;
+  for (const poster of WALL_POSTERS) {
+    const position = poster.side === "west"
+      ? { x: poster.tileX - 0.035, y: poster.tileY + 0.5 }
+      : poster.side === "east"
+        ? { x: poster.tileX + 1.035, y: poster.tileY + 0.5 }
+        : poster.side === "north"
+          ? { x: poster.tileX + 0.5, y: poster.tileY - 0.035 }
+          : { x: poster.tileX + 0.5, y: poster.tileY + 1.035 };
+    const dx = position.x - player.x;
+    const dy = position.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance > 2.35) continue;
+    const relative = Math.atan2(
+      Math.sin(Math.atan2(dy, dx) - player.yaw),
+      Math.cos(Math.atan2(dy, dx) - player.yaw)
+    );
+    if (Math.abs(relative) > 0.19 || !hasLineOfSight(player, position)) continue;
+    if (!closest || distance < closest.distance) closest = { poster, position, distance };
+  }
+  return closest;
+}
+
+/* 以非阻塞字幕顯示公告，移動離開或教官逼近時立即收起 */
+function updatePosterInteraction(delta) {
+  posterAudioCooldown = Math.max(0, posterAudioCooldown - delta);
+  let target = findAimedPoster();
+  if (currentPoster) {
+    const distance = Math.hypot(player.x - currentPoster.position.x, player.y - currentPoster.position.y);
+    const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
+    if (!posterPanel.classList.contains("hidden") &&
+        (distance > 2.8 || guardDistance < 5.2 ||
+          !target || target.poster.id !== currentPoster.poster.id)) {
+      closePoster();
+      whisper.textContent = "";
+      whisperTimer = 0;
+      whisper.classList.remove("visible", "narrator");
+      target = findAimedPoster();
+    }
+  }
+  if (!target || target.poster.id !== lastDismissedPosterId) {
+    lastDismissedPosterId = null;
+  }
+  if (posterPanel.classList.contains("hidden")) {
+    currentPoster = target;
+    posterAimTimer = target ? posterAimTimer + delta : 0;
+    posterReadButton.classList.toggle("hidden", !target);
+    posterPrompt.textContent = target ? "公告・靠近檢視（E）" : "";
+    if (target && target.poster.id !== lastDismissedPosterId &&
+        posterAimTimer >= 0.4) readPoster(target);
+  }
+}
+
+/* 以純文字節點顯示海報內容，已讀數量只依唯一識別碼累計 */
+function readPoster(target = currentPoster) {
+  if (!target || !posterPanel.classList.contains("hidden")) return;
+  currentPoster = target;
+  lastDismissedPosterId = null;
+  posterAimTimer = 0;
+  posterTitle.textContent = target.poster.title;
+  posterText.textContent = target.poster.text;
+  posterPanel.classList.remove("hidden");
+  shell.classList.add("reading-poster");
+  posterReadButton.classList.add("hidden");
+  posterPrompt.textContent = "";
+  if (!posterReadIds.has(target.poster.id)) posterReadIds.add(target.poster.id);
+  if (posterAudioCooldown <= 0) {
+    audio.playPaperRustle();
+    posterAudioCooldown = 1.25;
+  }
+  if (target.poster.id === "faded-map" && !mapBellPlayed) {
+    mapBellPlayed = true;
+    audio.playSchoolBell("warning", 0.35);
+  }
+}
+
+/* 收起公告閱讀面板，仍保留遊戲畫面與操作 */
+function closePoster() {
+  if (currentPoster) lastDismissedPosterId = currentPoster.poster.id;
+  posterPanel.classList.add("hidden");
+  shell.classList.remove("reading-poster");
+  posterAimTimer = 0;
+  currentPoster = null;
+  posterPrompt.textContent = "";
+  posterReadButton.classList.add("hidden");
+}
+
+/* 抵達南棟後門即可逃脫，不存在任何收集或解鎖條件 */
+function tryExit() {
+  const distance = Math.hypot(exitPosition.x - player.x, exitPosition.y - player.y);
+  if (distance > GAME_CONFIG.exitRadius) return false;
+  finishGame(true);
+  return true;
+}
+
+/* 根據呼吸、腳步與教官狀態更新錄影機式低干擾 HUD */
+function updateHUD() {
+  const noise = Math.max(0, Math.min(1, player.noise));
+  const bars = Math.ceil(noise * noiseBars.length);
+  noiseBars.forEach((bar, index) => {
+    bar.classList.toggle("active", index < bars);
+  });
+  noiseMeter.classList.toggle("active", noise > 0.035);
+  const staminaLevel = Math.max(0, Math.min(10, Math.round(player.stamina / player.maxStamina * 10)));
+  for (let level = 0; level <= 10; level += 1) {
+    staminaFill.classList.toggle(`level-${level}`, level === staminaLevel);
+  }
+  staminaFill.classList.toggle("low", player.stamina < player.maxStamina * 0.28);
+  staminaMeter.classList.toggle("visible",
+    player.crouching || player.sprinting || player.stamina < player.maxStamina * 0.85);
+  crouchButton.setAttribute("aria-pressed", String(player.crouching));
+  crouchButton.classList.toggle("pressed", player.crouching);
+  const clockSeconds = 17 * 60 + Math.floor(elapsed);
+  const minutes = Math.floor(clockSeconds / 60);
+  const seconds = clockSeconds % 60;
+  timecode.textContent = `00:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+/* 以冷白閃光短暫照亮空走廊，再讓暗適應視野進一步收縮 */
+function triggerColdFlash() {
+  const reduced = reducedScaresActive();
+  coldFlashTimer = reduced ? 0.06 : 0.09;
+  darkAfterFlashTimer = 0.36;
+  audio.duckAmbience(0.12);
+  if (running) audio.playColdFlash();
+  coldFlashCooldown = GAME_CONFIG.coldFlashIntervalMin +
+    Math.random() * (GAME_CONFIG.coldFlashIntervalMax - GAME_CONFIG.coldFlashIntervalMin);
+}
+
+/* 在背後鎮流器斷電，令環境暗一階但不移動教官 */
+function triggerPowerCut() {
+  powerCutTimer = GAME_CONFIG.powerCutDurationMin +
+    Math.random() * (GAME_CONFIG.powerCutDurationMax - GAME_CONFIG.powerCutDurationMin);
+  powerCutCooldown = GAME_CONFIG.powerCutCooldownMin +
+    Math.random() * (GAME_CONFIG.powerCutCooldownMax - GAME_CONFIG.powerCutCooldownMin);
+  audio.playBallastPop(playerRearPosition(2.1, (Math.random() - 0.5) * 0.8));
+  audio.duckAmbience(0.32);
+  coldFlashCooldown = GAME_CONFIG.coldFlashIntervalMin +
+    Math.random() * (GAME_CONFIG.coldFlashIntervalMax - GAME_CONFIG.coldFlashIntervalMin);
+}
+
+/* 只在視野邊緣或長廊盡頭安排短暫、靜止的餘光剪影 */
+function triggerCornerPhantom() {
+  if (!running || paused || phantomCooldown > 0 || tensionQuietTimer > 0 || tensionQuietWaiting) return;
+  const candidates = GAME_CONFIG.guardPatrolRoute.filter((point) => {
+    const distance = Math.hypot(point.x - player.x, point.y - player.y);
+    if (distance < 7 || distance > 18 || !hasLineOfSight(player, point)) return false;
+    const angle = Math.atan2(point.y - player.y, point.x - player.x);
+    const difference = Math.atan2(Math.sin(angle - player.yaw), Math.cos(angle - player.yaw));
+    return Math.abs(difference) > player.fov * 0.22 &&
+      Math.abs(difference) < player.fov * 0.48;
+  });
+  phantomCooldown = GAME_CONFIG.phantomCooldownMin +
+    Math.random() * (GAME_CONFIG.phantomCooldownMax - GAME_CONFIG.phantomCooldownMin);
+  if (!candidates.length) return;
+  const point = candidates[Math.floor(Math.random() * candidates.length)];
+  phantom = { ...point, side: Math.random() < 0.5 ? -1 : 1 };
+  phantomTimer = 2.2 + Math.random() * 0.8;
+  phantomLookTimer = 0;
+}
+
+/* 玩家盯住或靠近暗影時，以一閃一聲收掉錯覺 */
+function dismissCornerPhantom() {
+  if (!phantom) return;
+  coldFlashTimer = reducedScaresActive() ? 0.035 : 0.055;
+  darkAfterFlashTimer = 0.2;
+  audio.playPhantomVanish(phantom);
+  phantom = null;
+  phantomTimer = 0;
+  phantomLookTimer = 0;
+}
+
+/* 只有轉角近距離正面撞見時才觸發真正的手電筒突襲 */
+function triggerSpotScare() {
+  const reduced = reducedScaresActive();
+  spotScareCooldown = GAME_CONFIG.spotJumpscareCooldown;
+  spotFlashTimer = reduced ? 0.12 : 0.22;
+  spotShakeTimer = reduced ? 0.08 : 0.3;
+  hitStopTimer = reduced ? 0.025 : 0.065;
+  audio.duckAmbience(reduced ? 0.14 : 0.2, !reduced);
+  audio.playSpotScare(reduced ? 0.14 : 0.2);
+  if (!reduced) safeVibrate(45);
+}
+
+/* 被抓時暫緩結局畫面，讓鏡頭、教官剪影與音效完成收束 */
+function triggerCaughtSequence() {
+  if (caughtSequenceTimer >= 0) return;
+  closePoster();
+  const reduced = reducedScaresActive();
+  caughtSequenceTimer = GAME_CONFIG.caughtSequenceDuration;
+  hitStopTimer = reduced ? 0.025 : 0.065;
+  audio.duckAmbience(0.15);
+  audio.playCaught();
+  showWhisper("找到了……點名完畢。", GAME_CONFIG.caughtSequenceDuration);
+  whisper.classList.add("narrator");
+  audio.playWalkieTalkieBurst("story");
+  skipCaughtButton.classList.remove("hidden");
+  safeVibrate(reduced ? 50 : [45, 28, 80, 35, 100]);
+}
+
+/* 讓長時間探索、轉角、噪音與近距離躲藏自然累積張力 */
+function updateTension(delta) {
+  const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
+  const frontDistance = castRay(player, player.yaw, 3.8).distance;
+  const leftDistance = castRay(player, player.yaw - 0.52, 3.8).distance;
+  const rightDistance = castRay(player, player.yaw + 0.52, 3.8).distance;
+  const cornerRisk = frontDistance < 2.55 &&
+    Math.max(leftDistance, rightDistance) > frontDistance + 0.42;
+  const nearMissRisk = player.hidden && guardDistance < 6.2;
+  const yawDelta = Math.atan2(
+    Math.sin(player.yaw - tensionLastYaw),
+    Math.cos(player.yaw - tensionLastYaw)
+  );
+  const turning = Math.abs(yawDelta) > 0.018;
+  tensionLastYaw = player.yaw;
+  recentNoiseTimer = player.noise > 0.42 ? 3.2 : Math.max(0, recentNoiseTimer - delta);
+
+  tensionReleaseCooldown = Math.max(0, tensionReleaseCooldown - delta);
+  if (tensionQuietTimer > 0) {
+    tensionQuietTimer = Math.max(0, tensionQuietTimer - delta);
+    if (tensionQuietTimer === 0) tensionQuietWaiting = true;
+    return;
+  }
+
+  if (tensionQuietWaiting) {
+    if (player.moving || (turning && cornerRisk)) {
+      tensionQuietWaiting = false;
+      tension = 0.24;
+      tensionReleaseCooldown = GAME_CONFIG.tensionRestMin +
+        Math.random() * (GAME_CONFIG.tensionRestMax - GAME_CONFIG.tensionRestMin);
+      falseScareCooldown = Math.max(falseScareCooldown, tensionReleaseCooldown);
+      phantomCooldown = Math.max(phantomCooldown, tensionReleaseCooldown);
+      coldFlashCooldown = Math.max(coldFlashCooldown, tensionReleaseCooldown);
+      powerCutCooldown = Math.max(powerCutCooldown, tensionReleaseCooldown);
+      if (schoolBellCooldown <= 0 && Math.random() < 0.34) {
+        audio.playSchoolBell("single");
+        schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+      }
+      echoFootstepTimer = -1;
+      echoFootstepPosition = null;
+      phantom = null;
+      phantomTimer = 0;
+      coldFlashTimer = reducedScaresActive() ? 0.03 : 0.055;
+      darkAfterFlashTimer = 0.26;
+      audio.playPhantomVanish(playerRearPosition(1.7, (Math.random() - 0.5) * 0.45));
+    }
+    return;
+  }
+
+  const soundAftermath = recentNoiseTimer > 0 ? GAME_CONFIG.tensionSoundRise : 0;
+  const rise = GAME_CONFIG.tensionRiseBase +
+    (cornerRisk ? GAME_CONFIG.tensionCornerRise : 0) +
+    (nearMissRisk ? GAME_CONFIG.tensionNearMissRise : 0) +
+    soundAftermath;
+  const timePressure = elapsed >= GAME_CONFIG.tensionTimeRampStart;
+  if (nearMissRisk || cornerRisk || soundAftermath || timePressure) {
+    tension = Math.min(1, tension + rise * delta);
+  } else {
+    tension = Math.max(0, tension - GAME_CONFIG.tensionRecovery * delta);
+  }
+
+  if (tension >= GAME_CONFIG.tensionTriggerThreshold && tensionReleaseCooldown <= 0) {
+    tensionQuietTimer = GAME_CONFIG.tensionQuietMin +
+      Math.random() * (GAME_CONFIG.tensionQuietMax - GAME_CONFIG.tensionQuietMin);
+    tensionQuietWaiting = false;
+    phantom = null;
+    phantomTimer = 0;
+    echoFootstepTimer = -1;
+    echoFootstepPosition = null;
+  }
+}
+
+/* 記錄短時間同方向的轉頭量，安排低頻率的回頭錯覺 */
+function updateRearFace(delta) {
+  const yawDelta = Math.atan2(
+    Math.sin(player.yaw - recentTurnYaw),
+    Math.cos(player.yaw - recentTurnYaw)
+  );
+  recentTurnYaw = player.yaw;
+  if (Math.abs(yawDelta) > 0.001) {
+    const turnSign = Math.sign(yawDelta);
+    if (recentTurnSign && turnSign !== recentTurnSign) {
+      recentTurnSamples.length = 0;
+      recentTurnAccum = 0;
+    }
+    recentTurnSign = turnSign;
+    recentTurnSamples.push({ time: visualTime, amount: Math.abs(yawDelta) });
+  }
+  while (recentTurnSamples.length &&
+    visualTime - recentTurnSamples[0].time > GAME_CONFIG.rearFaceTurnWindow) {
+    recentTurnSamples.shift();
+  }
+  recentTurnAccum = recentTurnSamples.reduce((sum, sample) => sum + sample.amount, 0);
+
+  if (rearFace) {
+    rearFace.elapsed += delta;
+    if (rearFace.phase === "swing" && rearFace.elapsed >= rearFace.swingDuration) {
+      rearFace.phase = "hold";
+      rearFace.holdDuration = randomBetween(
+        GAME_CONFIG.rearFaceHoldMin,
+        GAME_CONFIG.rearFaceHoldMax
+      );
+    }
+    if (rearFace.phase === "hold" &&
+      rearFace.elapsed >= rearFace.swingDuration + rearFace.holdDuration) {
+      rearFace.phase = "flash";
+      rearFace.flashElapsed = 0;
+    }
+    if (rearFace.phase === "flash") {
+      rearFace.flashElapsed += delta;
+      if (rearFace.flashElapsed >= GAME_CONFIG.rearFaceBlackoutDuration) rearFace = null;
+    }
+    return;
+  }
+
+  rearFaceCooldown = Math.max(0, rearFaceCooldown - delta);
+  if (tensionQuietTimer > 0 || tensionQuietWaiting || tensionReleaseCooldown > 0 ||
+      caughtSequenceTimer >= 0 || escapeSequenceTimer >= 0) return;
+  if (Math.hypot(exitPosition.x - player.x, exitPosition.y - player.y) < 3.2) {
+    rearFaceArmed = false;
+    return;
+  }
+
+  if (!rearFaceArmed && tension >= GAME_CONFIG.rearFaceArmTension && rearFaceCooldown <= 0) {
+    rearFaceArmed = true;
+    rearFaceArmTimer = GAME_CONFIG.rearFaceArmDuration;
+    if (Math.random() < 0.2) {
+      queueNarration("turnBait", "……別回頭。", 0.32);
+    } else {
+      audio.playEchoFootstep(playerRearPosition(1.4 + Math.random() * 0.6));
+    }
+  }
+
+  if (rearFaceArmed) {
+    rearFaceArmTimer = Math.max(0, rearFaceArmTimer - delta);
+    if (rearFaceArmTimer <= 0) {
+      rearFaceArmed = false;
+      rearFaceCooldown = 8 + Math.random() * 8;
+    }
+  }
+
+  if (recentTurnAccum < GAME_CONFIG.rearFaceTurnThreshold) return;
+  const turnSign = recentTurnSign || 1;
+  const canSurpriseNow = rearFaceArmed ||
+    (tension >= 0.8 && Math.random() < GAME_CONFIG.rearFaceDirectChance);
+  recentTurnSamples.length = 0;
+  recentTurnAccum = 0;
+  if (!canSurpriseNow) return;
+
+  const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
+  const guardAngle = Math.atan2(guard.y - player.y, guard.x - player.x);
+  const guardFacing = Math.atan2(
+    Math.sin(guardAngle - player.yaw),
+    Math.cos(guardAngle - player.yaw)
+  );
+  if (guardDistance <= 2.6 && Math.abs(guardFacing) <= player.fov * 0.55 &&
+      canGuardSeePlayer(guard, player) && spotScareCooldown <= 0) {
+    rearFaceArmed = false;
+    triggerSpotScare();
+    return;
+  }
+
+  rearFaceArmed = false;
+  rearFaceCooldown = randomBetween(GAME_CONFIG.rearFaceCooldownMin, GAME_CONFIG.rearFaceCooldownMax);
+  const swingDuration = GAME_CONFIG.rearFaceSwingDuration;
+  rearFace = {
+    kind: Math.random() < 0.5 ? "student" : "instructor",
+    anchorYaw: player.yaw + turnSign * 0.15,
+    turnSign,
+    elapsed: 0,
+    swingDuration,
+    holdDuration: 0,
+    flashElapsed: 0,
+    phase: "swing"
+  };
+  hitStopTimer = Math.max(hitStopTimer, reducedScaresActive() ? 0.015 : 0.035);
+  spotShakeTimer = Math.max(spotShakeTimer, reducedScaresActive() ? 0.035 : 0.09);
+  audio.playRearFaceScare();
+  if (!reducedScaresActive()) safeVibrate(24);
+}
+
+/* 在主迴圈統一調度張力、錯覺與低頻率環境事件 */
+function updateScareEffects(delta) {
+  if (!running || paused || escapeSequenceTimer >= 0 || caughtSequenceTimer >= 0) return;
+  updateTension(delta);
+  updateRearFace(delta);
+  schoolBellCooldown = Math.max(0, schoolBellCooldown - delta);
+  if (schoolBellCooldown <= 0 && !tensionQuietTimer && !tensionQuietWaiting) {
+    audio.playSchoolBell("single");
+    schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+  }
+  coldFlashTimer = Math.max(0, coldFlashTimer - delta);
+  darkAfterFlashTimer = Math.max(0, darkAfterFlashTimer - delta);
+  powerCutTimer = Math.max(0, powerCutTimer - delta);
+  spotFlashTimer = Math.max(0, spotFlashTimer - delta);
+  spotShakeTimer = Math.max(0, spotShakeTimer - delta);
+  spotScareCooldown = Math.max(0, spotScareCooldown - delta);
+  hitStopTimer = Math.max(0, hitStopTimer - delta);
+  coldFlashCooldown -= delta;
+  phantomCooldown -= delta;
+  phantomTimer = Math.max(0, phantomTimer - delta);
+  falseScareCooldown -= delta;
+  echoFootstepCooldown = Math.max(0, echoFootstepCooldown - delta);
+  powerCutCooldown = Math.max(0, powerCutCooldown - delta);
+
+  if (tensionQuietTimer > 0 || tensionQuietWaiting || tensionReleaseCooldown > 0) return;
+
+  if (phantom && phantomTimer > 0) {
+    const dx = phantom.x - player.x;
+    const dy = phantom.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx) - player.yaw;
+    const facing = Math.atan2(Math.sin(angle), Math.cos(angle));
+    phantomLookTimer = Math.abs(facing) < 0.19 ? phantomLookTimer + delta : 0;
+    if (distance < GAME_CONFIG.phantomDistanceLimit ||
+        phantomLookTimer >= GAME_CONFIG.phantomLookDuration) {
+      dismissCornerPhantom();
+    }
+  } else if (phantom) {
+    phantom = null;
+    phantomLookTimer = 0;
+  }
+
+  if (!tensionQuietTimer && !tensionQuietWaiting) {
+    if (echoFootstepTimer >= 0) {
+      echoFootstepTimer -= delta;
+      if (echoFootstepTimer <= 0 && echoFootstepPosition) {
+        audio.playEchoFootstep(echoFootstepPosition);
+        echoFootstepTimer = -1;
+        echoFootstepPosition = null;
+      }
+    }
+  }
+
+  if (falseScareCooldown <= 0 && doorPositions.length) {
+    const door = chooseDistantDoor();
+    if (door) {
+      if (Math.random() < 0.4) audio.playDistantFurniture(door);
+      else audio.playDoorRattle(door);
+    }
+    falseScareCooldown = GAME_CONFIG.doorRattleCooldownMin +
+      Math.random() * (GAME_CONFIG.doorRattleCooldownMax - GAME_CONFIG.doorRattleCooldownMin);
+  }
+  if (phantomCooldown <= 0) triggerCornerPhantom();
+  if (coldFlashCooldown <= 0) {
+    const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
+    if (powerCutCooldown <= 0 && guardDistance < 8 &&
+        Math.random() < GAME_CONFIG.powerCutChance) {
+      triggerPowerCut();
+    } else {
+      triggerColdFlash();
+    }
+  }
+}
+
+/* 依輸入移動、處理呼吸耐力、教官 AI 與獨立的腳步節奏 */
+function updateGame(delta) {
+  if (caughtSequenceTimer >= 0) {
+    const targetYaw = Math.atan2(guard.y - player.y, guard.x - player.x);
+    const difference = Math.atan2(
+      Math.sin(targetYaw - player.yaw),
+      Math.cos(targetYaw - player.yaw)
+    );
+    player.targetYaw = targetYaw;
+    player.yaw += difference * (1 - Math.exp(-delta * 24));
+    caughtSequenceTimer = Math.max(0, caughtSequenceTimer - delta);
+    if (caughtSequenceTimer === 0) finishGame(false);
+    return;
+  }
+
+  noiseCooldown = Math.max(0, noiseCooldown - delta);
+  breathCooldown = Math.max(0, breathCooldown - delta);
+  whisperTimer = Math.max(0, whisperTimer - delta);
+  if (whisperTimer === 0) {
+    whisper.classList.remove("visible", "narrator");
+  }
+  if (queuedStory.length) {
+    queuedStory[0].delay = Math.max(0, queuedStory[0].delay - delta);
+    if (queuedStory[0].delay === 0 && whisperTimer === 0) deliverNarration();
+  }
+
+  const keyboardX = Number(keys.has("d")) - Number(keys.has("a"));
+  const keyboardY = Number(keys.has("s")) - Number(keys.has("w"));
+  const moveInput = joystickPointer !== null
+    ? joystickInput
+    : { x: keyboardX, y: keyboardY };
+  const keyboardTurn = Number(keys.has("arrowright")) -
+    Number(keys.has("arrowleft") || keys.has("q"));
+  const crouchRequested = crouchPointer !== null || crouchKeyHeld;
+  const wasMoving = player.moving;
+  const wasCrouching = player.crouching;
+  const previousMoveIntensity = player.moveIntensity;
+  const playerUpdate = updatePlayer(
+    player,
+    delta,
+    crouchRequested,
+    moveInput,
+    keyboardTurn,
+    keys.has("x"),
+    joystickPointer !== null
+  );
+  if (wasCrouching !== player.crouching) audio.playClothRustle();
+
+  if (playerUpdate.exhausted) {
+    audio.playBreath();
+    breathCooldown = 1.15;
+    showWhisper("屏息耗盡，你忍不住喘了一口氣。", 2.4);
+  }
+  if (player.breathTimer > 0 && !playerUpdate.exhausted && breathCooldown <= 0) {
+    audio.playBreath();
+    breathCooldown = 1.05;
+  }
+
+  if (player.noise >= GAME_CONFIG.fastNoiseThreshold && noiseCooldown <= 0) {
+    if (reportNoise(guard, player, player.sprinting ? GAME_CONFIG.sprintNoiseRadius : GAME_CONFIG.fastNoiseRadius)) {
+      alarmCount += 1;
+    }
+    noiseCooldown = 0.58;
+  }
+  if (!southernBellPlayed && player.y >= 31) {
+    southernBellPlayed = true;
+    audio.playSchoolBell("nearExit");
+    schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+  }
+  const previousGuardState = guard.state;
+  const currentlySeen = canGuardSeePlayer(guard, player);
+  updateGuard(guard, player, delta);
+  const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
+  if (wasMoving && !player.moving && previousMoveIntensity > 0.56 &&
+      !player.crouching && guardDistance > 6 && echoFootstepCooldown <= 0 &&
+      !tensionQuietTimer && !tensionQuietWaiting) {
+    echoFootstepCooldown = GAME_CONFIG.echoFootstepCooldownMin +
+      Math.random() * (GAME_CONFIG.echoFootstepCooldownMax - GAME_CONFIG.echoFootstepCooldownMin);
+    if (Math.random() < GAME_CONFIG.echoFootstepChance) {
+      echoFootstepTimer = 0.25 + Math.random() * 0.15;
+      echoFootstepPosition = playerRearPosition(1.5 + Math.random() * 0.5,
+        (Math.random() - 0.5) * 0.3);
+    }
+  }
+  if (currentlySeen && !playerSeenLastFrame) seenCount += 1;
+  playerSeenLastFrame = currentlySeen;
+  if (!currentlySeen || guardDistance > GAME_CONFIG.spotJumpscareRange + 0.6) {
+    spotEncounterTriggered = false;
+  }
+  if (guard.state === "STOP_LISTEN" && previousGuardState !== "STOP_LISTEN") {
+    audio.duckAmbience(GAME_CONFIG.stopListenDuration);
+  }
+  if (guard.state === "NEAR_MISS" && previousGuardState !== "NEAR_MISS") {
+    audio.duckAmbience(0.45);
+    audio.playWalkieTalkieBurst("guard");
+    if (!guard.nearMissWhisperPlayed && Math.random() < GAME_CONFIG.hidingWhisperChance) {
+      guard.nearMissWhisperPlayed = true;
+      queueNarration("hidingNear", "……我聽到呼吸聲了。", 1.1);
+    }
+  }
+  if (guard.state === "SEARCH" && previousGuardState !== "SEARCH") {
+    audio.duckAmbience(0.3);
+    audio.playWalkieTalkieBurst("guard");
+  }
+  if (guard.searchCall) audio.playSearchCall();
+  if (guard.state === "ALERT" && previousGuardState !== "ALERT") {
+    audio.playWalkieTalkieBurst("guard");
+    alarmCount += 1;
+    if (guardDistance > GAME_CONFIG.alertWarningDistance) audio.playApproachResonance();
+  }
+  if (guard.state === "ALERT" && guardDistance <= 2.6 &&
+      !spotEncounterTriggered) {
+    spotEncounterTriggered = true;
+    if (spotScareCooldown <= 0 && canGuardSeePlayer(guard, player)) triggerSpotScare();
+  }
+  if (guard.state === "CAUGHT") {
+    triggerCaughtSequence();
+    return;
+  }
+
+  if (tryExit()) return;
+
+  if (player.moving) {
+    footstepTimer += delta;
+    const interval = player.crouching ? 0.72 : 0.53 - player.moveIntensity * 0.2;
+    if (footstepTimer >= interval) {
+      footstepTimer = 0;
+      audio.playPlayerFootstep(player.crouching ? GAME_CONFIG.crouchNoise : player.sprinting ? 1 : player.moveIntensity);
+    }
+  } else {
+    footstepTimer = 0;
+  }
+
+  positionAudioTimer += delta;
+  if (positionAudioTimer > 0.055) {
+    positionAudioTimer = 0;
+    audio.updatePositions(player, guard, exitApproach, {
+      guardBlocked: !hasLineOfSight(player, guard),
+      exitBlocked: !hasLineOfSight(player, exitApproach),
+      dripBlocked: !hasLineOfSight(player, {
+        x: WATER_TILES[0].x + 0.5,
+        y: WATER_TILES[0].y + 0.5
+      }),
+      machineBlocked: !hasLineOfSight(player, machineApproach)
+    }, { machine: machineApproach });
+  }
+  audio.update(delta, guard, player, {
+    tension,
+    nearMiss: guard.state === "NEAR_MISS",
+    silence: tensionQuietTimer > 0 || tensionQuietWaiting
+  });
+  updatePosterInteraction(delta);
+  updateHUD();
+}
+
+/* 啟動逃脫過場或在被捕演出結束後顯示結算 */
+function finishGame(escaped) {
+  if (!running) return;
+  running = false;
+  audio.cancelNarration();
+  finalElapsed = elapsed;
+  joystickInput = { x: 0, y: 0 };
+  resetJoystickVisual();
+  crouchPointer = null;
+  crouchKeyHeld = false;
+  crouchButton.classList.remove("pressed");
+  pointerRoles.clear();
+  keys.clear();
+  joystickPointer = null;
+  lookPointer = null;
+  crouchPointer = null;
+  closePoster();
+  if (escaped) {
+    shell.classList.add("cinematic");
+    escapeSequenceTimer = GAME_CONFIG.escapeSequenceDuration;
+    escapeFinished = false;
+    escapeScreen.classList.remove("hidden");
+    audio.playEscape();
+    return;
+  }
+  shell.classList.remove("cinematic");
+  escapeScreen.classList.add("hidden");
+  skipCaughtButton.classList.add("hidden");
+  audio.setActive(false).catch((error) => console.error("無法淡出結束音效：", error));
+  showEndScreen(false);
+}
+
+/* 顯示單一本機最快逃脫紀錄，並妥善處理儲存空間被拒絕 */
+function updateOpeningRecord() {
+  try {
+    const best = Number(window.localStorage.getItem("night-escape-best"));
+    openingRecord.textContent = Number.isFinite(best) && best >= 1 && best <= 86400
+      ? `最速逃脫紀錄：${best.toFixed(1)} 秒`
+      : "建議開啟聲音・留意牆上的舊公告";
+  } catch (error) {
+    console.warn("無法讀取本機最佳紀錄：", error);
+    openingRecord.textContent = "建議開啟聲音・留意牆上的舊公告";
+  }
+}
+
+/* 以安全 DOM 節點建立結果列，紀錄玩家逃脫與查閱公告的情形 */
+function showEndScreen(escaped) {
+  const title = document.querySelector("#end-title");
+  const message = document.querySelector("#end-message");
+  const eyebrow = document.querySelector("#end-eyebrow");
+  title.textContent = escaped ? "你離開了校舍" : "點名完畢";
+  message.textContent = escaped
+    ? "鐵捲門在身後沉重闔上。你回頭看了一眼三樓——原本全黑的走廊盡頭，多亮了一盞燈。"
+    : "巡邏紀錄已歸檔。下週一第一節後，請至學務處領回書包。";
+  eyebrow.textContent = escaped ? "夜間紀錄・安全離校" : "夜間紀錄・已登記・留置中";
+  const grade = seenCount === 0 && alarmCount <= 1
+    ? "S｜無聲幽靈"
+    : seenCount <= 1 && alarmCount <= 3 ? "A｜夜行者"
+      : seenCount <= 3 ? "B｜驚險過關" : "C｜擦肩而過";
+  let bestText = "本機最佳：尚無紀錄";
+  try {
+    const key = "night-escape-best";
+    const previous = Number(window.localStorage.getItem(key));
+    const validPrevious = Number.isFinite(previous) && previous >= 1 && previous <= 86400;
+    if (escaped) {
+      const best = validPrevious
+        ? Math.min(previous, finalElapsed)
+        : finalElapsed;
+      window.localStorage.setItem(key, String(best));
+      bestText = `本機最佳：${best.toFixed(1)} 秒`;
+      updateOpeningRecord();
+    } else if (validPrevious) {
+      bestText = `本機最佳：${previous.toFixed(1)} 秒`;
+    }
+  } catch (error) {
+    console.warn("無法讀取或保存本機最佳紀錄：", error);
+  }
+  const fragment = document.createDocumentFragment();
+  const addRow = (label, value) => {
+    const name = document.createElement("span");
+    const result = document.createElement("strong");
+    name.textContent = label;
+    result.textContent = value;
+    fragment.append(name, result);
+  };
+  if (escaped) {
+    addRow("目標", "逃脫南棟後門");
+    addRow("耗時", `${finalElapsed.toFixed(1)} 秒`);
+    addRow("被驚動次數", `${alarmCount} 次`);
+    addRow("查閱線索海報", `${posterReadIds.size} / ${WALL_POSTERS.length}`);
+    addRow("隱匿評價", grade);
+  } else {
+    addRow("存活時間", `${finalElapsed.toFixed(1)} 秒`);
+    addRow("被驚動次數", `${alarmCount} 次`);
+    addRow("查閱線索海報", `${posterReadIds.size} / ${WALL_POSTERS.length}`);
+    addRow("歸檔狀態", "已登記・留置中");
+    addRow("遺留物品", elapsed < 90 ? "螢幕仍亮著但無訊號的手機" : "攤在桌上的參考書");
+    addRow("備註", "下週一第一節後，請至學務處領回書包。");
+  }
+  const record = document.createElement("span");
+  record.className = "record-line";
+  record.textContent = bestText;
+  fragment.append(record);
+  endResults.replaceChildren(fragment);
+  endScreen.classList.remove("hidden");
+  if (!escaped) safeVibrate(180);
+}
+
+/* 結束門外過場，淡出音場後顯示結算資料 */
+function completeEscapeSequence() {
+  if (escapeFinished) return;
+  escapeFinished = true;
+  escapeSequenceTimer = -1;
+  escapeScreen.classList.add("hidden");
+  shell.classList.remove("cinematic");
+  audio.setActive(false).catch((error) => console.error("無法淡出戶外音效：", error));
+  showEndScreen(true);
+}
+
+/* 重設所有玩家、教官、鏡頭、耐力與冷卻狀態 */
+async function resetGame() {
+  if (resetting) return;
+  resetting = true;
+  try {
+    await resetGameState();
+  } finally {
+    resetting = false;
+  }
+}
+
+async function resetGameState() {
+  audio.cancelNarration();
+  player = createPlayer();
+  guard = createGuard();
+  elapsed = 0;
+  finalElapsed = 0;
+  lastFrame = 0;
+  averageFrameTime = 1 / 60;
+  resolutionTimer = 0;
+  noiseCooldown = 0;
+  footstepTimer = 0;
+  positionAudioTimer = 0;
+  whisperTimer = 0;
+  breathCooldown = 0;
+  coldFlashTimer = 0;
+  darkAfterFlashTimer = 0;
+  coldFlashCooldown = 8 + Math.random() * 5;
+  spotScareCooldown = 0;
+  spotFlashTimer = 0;
+  spotShakeTimer = 0;
+  hitStopTimer = 0;
+  caughtSequenceTimer = -1;
+  escapeSequenceTimer = -1;
+  escapeFinished = false;
+  alarmCount = 0;
+  seenCount = 0;
+  falseScareCooldown = GAME_CONFIG.doorRattleCooldownMin +
+    Math.random() * (GAME_CONFIG.doorRattleCooldownMax - GAME_CONFIG.doorRattleCooldownMin);
+  phantom = null;
+  phantomTimer = 0;
+  phantomLookTimer = 0;
+  phantomCooldown = GAME_CONFIG.phantomCooldownMin +
+    Math.random() * (GAME_CONFIG.phantomCooldownMax - GAME_CONFIG.phantomCooldownMin);
+  tension = 0;
+  tensionQuietTimer = 0;
+  tensionQuietWaiting = false;
+  tensionReleaseCooldown = 0;
+  recentNoiseTimer = 0;
+  tensionLastYaw = player.yaw;
+  echoFootstepTimer = -1;
+  echoFootstepPosition = null;
+  echoFootstepCooldown = 0;
+  powerCutTimer = 0;
+  powerCutCooldown = GAME_CONFIG.powerCutCooldownMin +
+    Math.random() * (GAME_CONFIG.powerCutCooldownMax - GAME_CONFIG.powerCutCooldownMin);
+  spotEncounterTriggered = false;
+  playerSeenLastFrame = false;
+  recentTurnSamples = [];
+  recentTurnAccum = 0;
+  recentTurnSign = 0;
+  recentTurnYaw = player.yaw;
+  rearFaceCooldown = randomBetween(
+    GAME_CONFIG.rearFaceInitialCooldownMin,
+    GAME_CONFIG.rearFaceInitialCooldownMax
+  );
+  rearFaceArmed = false;
+  rearFaceArmTimer = 0;
+  rearFace = null;
+  queuedStory.length = 0;
+  schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
+  posterReadIds = new Set();
+  currentPoster = null;
+  posterAimTimer = 0;
+  lastDismissedPosterId = null;
+  posterAudioCooldown = 0;
+  southernBellPlayed = false;
+  mapBellPlayed = false;
+  paused = false;
+  joystickInput = { x: 0, y: 0 };
+  joystickPointer = null;
+  lookPointer = null;
+  crouchPointer = null;
+  crouchKeyHeld = false;
+  audio.reset();
+  audio.setReducedScares(reducedScaresActive());
+  audio.setMuted(muted);
+  pointerRoles.clear();
+  keys.clear();
+  resetJoystickVisual();
+  whisper.textContent = "";
+  whisper.classList.remove("visible", "narrator");
+  posterPanel.classList.add("hidden");
+  shell.classList.remove("reading-poster");
+  posterPrompt.textContent = "";
+  posterReadButton.classList.add("hidden");
+  skipCaughtButton.classList.add("hidden");
+  endScreen.classList.add("hidden");
+  pauseScreen.classList.add("hidden");
+  escapeScreen.classList.add("hidden");
+  shell.classList.remove("cinematic");
+  shell.classList.remove("opening");
+  startScreen.classList.add("hidden");
+  running = true;
+  audio.updatePositions(player, guard, exitApproach, {
+    guardBlocked: !hasLineOfSight(player, guard),
+    exitBlocked: !hasLineOfSight(player, exitApproach),
+    dripBlocked: !hasLineOfSight(player, { x: WATER_TILES[0].x + 0.5, y: WATER_TILES[0].y + 0.5 }),
+    machineBlocked: !hasLineOfSight(player, machineApproach)
+  }, { machine: machineApproach });
+  await audio.setActive(true);
+  updateHUD();
+  audio.playSchoolBell("opening", 0.6);
+  queueNarration("intro", "00:17。晚自習早該散場了，隔壁座位的書包卻還掛在椅背上。", 3.2);
+}
+
+/* 註冊以 pointerId 分流的搖桿、視角拖曳與蹲伏按鈕 */
+function bindTouchControls() {
+  joystickBase.addEventListener("pointerdown", (event) => {
+    if (!running || paused || joystickPointer !== null) return;
+    event.preventDefault();
+    joystickPointer = event.pointerId;
+    pointerRoles.set(event.pointerId, "joystick");
+    try { joystickBase.setPointerCapture(event.pointerId); } catch (error) {
+      console.warn("無法擷取搖桿觸控：", error);
+    }
+    updateJoystick(event);
+  });
+  joystickBase.addEventListener("pointermove", (event) => {
+    if (event.pointerId === joystickPointer) updateJoystick(event);
+  });
+  const releaseJoystick = (event) => {
+    if (event.pointerId !== joystickPointer) return;
+    pointerRoles.delete(event.pointerId);
+    joystickPointer = null;
+    joystickInput = { x: 0, y: 0 };
+    resetJoystickVisual();
+  };
+  joystickBase.addEventListener("pointerup", releaseJoystick);
+  joystickBase.addEventListener("pointercancel", releaseJoystick);
+  joystickBase.addEventListener("lostpointercapture", releaseJoystick);
+
+  crouchButton.addEventListener("pointerdown", (event) => {
+    if (!running || paused || crouchPointer !== null) return;
+    event.preventDefault();
+    crouchPointer = event.pointerId;
+    pointerRoles.set(event.pointerId, "crouch");
+    try { crouchButton.setPointerCapture(event.pointerId); } catch (error) {
+      console.warn("無法擷取蹲下按鈕觸控：", error);
+    }
+    crouchButton.classList.add("pressed");
+  });
+  const releaseCrouch = (event) => {
+    if (event.pointerId !== crouchPointer) return;
+    pointerRoles.delete(event.pointerId);
+    crouchPointer = null;
+    crouchButton.classList.remove("pressed");
+  };
+  crouchButton.addEventListener("pointerup", releaseCrouch);
+  crouchButton.addEventListener("pointercancel", releaseCrouch);
+  crouchButton.addEventListener("lostpointercapture", releaseCrouch);
+
+  shell.addEventListener("pointerdown", (event) => {
+    if (!running || paused || pointerRoles.has(event.pointerId)) return;
+    if (event.target.closest(".controls, .top-hud, .whisper, .screen-overlay, .skip-caught-button, .escape-screen, .poster-read-button, .poster-panel, .rotate-hint")) return;
+    if (lookPointer !== null) return;
+    event.preventDefault();
+    lookPointer = event.pointerId;
+    pointerRoles.set(event.pointerId, "look");
+    lookLastX = event.clientX;
+    try { shell.setPointerCapture(event.pointerId); } catch (error) {
+      console.warn("無法擷取視角觸控：", error);
+    }
+  });
+  shell.addEventListener("pointermove", (event) => {
+    if (event.pointerId !== lookPointer) return;
+    const deltaX = event.clientX - lookLastX;
+    player.targetYaw += deltaX * GAME_CONFIG.turnSensitivity *
+      (DEFAULT_VIEW_WIDTH / Math.max(1, Math.min(viewportWidth, 480)));
+    lookLastX = event.clientX;
+  });
+  const releaseLook = (event) => {
+    if (event.pointerId !== lookPointer) return;
+    pointerRoles.delete(event.pointerId);
+    lookPointer = null;
+  };
+  shell.addEventListener("pointerup", releaseLook);
+  shell.addEventListener("pointercancel", releaseLook);
+  shell.addEventListener("lostpointercapture", releaseLook);
+}
+
+/* 以單組鍵盤事件支援移動、轉向與蹲下 */
+function bindKeyboardControls() {
+  window.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    const editable = event.target instanceof HTMLElement &&
+      (event.target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
+    if (key === "f" && !event.repeat && !editable && isFullscreenSupported()) {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
+    if (running && !paused && ["w", "a", "s", "d", "q", "x", "p", "m", "arrowleft", "arrowright", "shift", " "].includes(key)) {
+      event.preventDefault();
+    }
+    if (key === "escape" && getFullscreenElement()) {
+      toggleFullscreen();
+      return;
+    }
+    if ((key === "p" || key === "escape") && !event.repeat) {
+      if (running) setPaused(key === "escape" ? true : !paused);
+      return;
+    }
+    if (key === "m" && !event.repeat) {
+      toggleMute();
+      return;
+    }
+    if (!running || paused) return;
+    if (key === "e" && !event.repeat) {
+      if (currentPoster) readPoster(currentPoster);
+      return;
+    }
+    if (["w", "a", "s", "d", "q", "x", "arrowleft", "arrowright", "shift", " "].includes(key)) {
+      keys.add(key);
+    }
+    if (key === "shift" || key === " ") crouchKeyHeld = true;
+  });
+  window.addEventListener("keyup", (event) => {
+    const key = event.key.toLowerCase();
+    keys.delete(key);
+    if (key === "shift" || key === " ") crouchKeyHeld = false;
+  });
+  window.addEventListener("blur", () => {
+    keys.clear();
+    crouchKeyHeld = false;
+    joystickPointer = null;
+    lookPointer = null;
+    crouchPointer = null;
+    pointerRoles.clear();
+    joystickInput = { x: 0, y: 0 };
+    resetJoystickVisual();
+    crouchButton.classList.remove("pressed");
+  });
+}
+
+/* 暫停時凍結遊戲時間、輸入與環境音，回到頁面後須明確續玩 */
+function setPaused(value) {
+  if (!running) return;
+  paused = value;
+  pauseScreen.classList.toggle("hidden", !paused);
+  pauseButton.setAttribute("aria-pressed", String(paused));
+  pauseButton.setAttribute("aria-label", paused ? "繼續遊戲" : "暫停遊戲");
+  if (paused) {
+    audio.cancelNarration();
+    rearFace = null;
+    rearFaceArmed = false;
+    keys.clear();
+    joystickInput = { x: 0, y: 0 };
+    joystickPointer = null;
+    lookPointer = null;
+    crouchPointer = null;
+    crouchKeyHeld = false;
+    pointerRoles.clear();
+    resetJoystickVisual();
+    crouchButton.classList.remove("pressed");
+    closePoster();
+    audio.setActive(false).catch((error) => console.error("無法淡出暫停音效：", error));
+  } else {
+    lastFrame = 0;
+    audio.setActive(true).catch((error) => console.error("無法恢復遊戲音效：", error));
+  }
+}
+
+/* 檢查標準與 WebKit 全螢幕 API，iPhone Safari 不顯示無效按鈕 */
+function isFullscreenSupported() {
+  const requestSupported = typeof shell.requestFullscreen === "function" ||
+    typeof shell.webkitRequestFullscreen === "function";
+  return requestSupported &&
+    document.fullscreenEnabled !== false &&
+    document.webkitFullscreenEnabled !== false;
+}
+
+/* 取得標準或 WebKit 全螢幕元素 */
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+/* 瀏覽器允許時嘗試鎖定橫向，拒絕時不影響遊戲 */
+function lockLandscape() {
+  const lock = window.screen?.orientation?.lock;
+  if (typeof lock !== "function") return;
+  try {
+    Promise.resolve(lock.call(window.screen.orientation, "landscape")).catch(() => {});
+  } catch {}
+}
+
+/* 在使用者手勢期間同步請求全螢幕，並容錯處理裝置限制 */
+function tryEnterFullscreen() {
+  if (!isFullscreenSupported() || getFullscreenElement()) return;
+  const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
+  try {
+    Promise.resolve(request.call(shell)).then(() => {
+      lockLandscape();
+      scheduleResizeCanvas();
+    }).catch(() => {});
+  } catch {}
+}
+
+/* 切換標準或 WebKit 全螢幕，退出時保留目前遊戲狀態 */
+function toggleFullscreen() {
+  if (!isFullscreenSupported()) return;
+  if (getFullscreenElement() === shell) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exit) return;
+    try { Promise.resolve(exit.call(document)).catch(() => {}); } catch {}
+    return;
+  }
+  tryEnterFullscreen();
+}
+
+/* 讓 HUD 圖示與瀏覽器的實際全螢幕狀態保持一致 */
+function syncFullscreenButton() {
+  const supported = isFullscreenSupported();
+  fullscreenButton.classList.toggle("hidden", !supported);
+  const active = getFullscreenElement() === shell;
+  fullscreenButton.setAttribute("aria-pressed", String(active));
+  fullscreenButton.setAttribute("aria-label", active ? "退出全螢幕" : "進入全螢幕");
+}
+
+/* 僅在 iPhone 類觸控裝置缺少 Fullscreen API 時顯示加入主畫面提示 */
+function updatePlatformHints() {
+  const coarsePointer = typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const iosDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  installHint.classList.toggle("hidden", !(coarsePointer && iosDevice && !isFullscreenSupported()));
+}
+
+/* 切換主音量，靜音狀態僅改變增益不停止遊戲模擬 */
+function toggleMute() {
+  muted = !muted;
+  audio.setMuted(muted);
+  if (muted) audio.cancelNarration();
+  muteButton.setAttribute("aria-pressed", String(muted));
+  muteButton.setAttribute("aria-label", muted ? "開啟聲音" : "靜音");
+}
+
+/* 每影格推進遊戲並持續繪製標題畫面後方的走廊 */
+function gameLoop(timestamp) {
+  if (document.hidden) {
+    lastFrame = 0;
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+  const delta = lastFrame ? Math.max(0, Math.min((timestamp - lastFrame) / 1000, 0.05)) : 0;
+  lastFrame = timestamp;
+  visualTime += delta;
+  if ((running && !paused) || (escapeSequenceTimer >= 0 && !paused)) elapsed += delta;
+  if (running && !paused) updateScareEffects(delta);
+  if (running && !paused && hitStopTimer <= 0) updateGame(delta);
+  if (escapeSequenceTimer >= 0 && !paused) {
+    escapeSequenceTimer = Math.max(0, escapeSequenceTimer - delta);
+    const progress = 1 - escapeSequenceTimer / GAME_CONFIG.escapeSequenceDuration;
+    escapeCaption.textContent = progress < 0.16
+      ? "門鎖喀擦鬆開。"
+      : progress < 0.57
+        ? "冷風和月光湧進走廊。"
+        : progress < 0.84
+          ? "夜色裡，校門在遠處等著。"
+          : "身後的鐵門沉重闔上。";
+    if (escapeSequenceTimer <= 0) completeEscapeSequence();
+  }
+  if (!running && !startScreen.classList.contains("hidden")) {
+    coldFlashTimer = Math.max(0, coldFlashTimer - delta);
+    darkAfterFlashTimer = Math.max(0, darkAfterFlashTimer - delta);
+    coldFlashCooldown -= delta;
+    if (coldFlashCooldown <= 0) triggerColdFlash();
+    player.x = GAME_CONFIG.guardStart.x - 7.5;
+    player.y = GAME_CONFIG.guardStart.y;
+    player.yaw = -0.25;
+    player.targetYaw = 0;
+    guard.yaw = Math.PI + Math.sin(visualTime * 0.34) * 0.66;
+    guard.targetYaw = guard.yaw;
+  }
+  if (delta > 0) {
+    averageFrameTime += (delta - averageFrameTime) * 0.06;
+    resolutionTimer += delta;
+    if (resolutionTimer >= 1.25) {
+      resolutionTimer = 0;
+      const currentFps = 1 / Math.max(0.001, averageFrameTime);
+      const previousScale = renderScale;
+      if (currentFps < GAME_CONFIG.fpsTargetLow) {
+        const reduction = currentFps < 30 ? 0.16 : currentFps < 45 ? 0.12 : 0.08;
+        renderScale = Math.max(GAME_CONFIG.renderScaleMin, renderScale - reduction);
+      } else if (currentFps > GAME_CONFIG.fpsTargetHigh) {
+        renderScale = Math.min(GAME_CONFIG.renderScaleMax, renderScale + 0.025);
+      }
+      if (Math.abs(previousScale - renderScale) > 0.001) {
+        RAY_STEP = renderScale < 0.4 ? 6 : renderScale < 0.72 ? 4 : renderScale < 0.95 ? 2 : 1;
+        FLOOR_STEP = renderScale < 0.4 ? 6 : renderScale < 0.72 ? 4 : 2;
+        resizeRenderBuffer();
+      }
+    }
+  }
+  renderFrame();
+  requestAnimationFrame(gameLoop);
+}
+
+/* 安裝頁面鎖定、音訊手勢、視窗切換與遊戲開始流程 */
+function initialize() {
+  shell.classList.add("opening");
+  resizeCanvas();
+  createTextures();
+  createPosterTextures();
+  guardSprites = createGuardSprites();
+  rearFaceSprites = createRearFaceSprites();
+  bindTouchControls();
+  bindKeyboardControls();
+  updateOpeningRecord();
+  window.addEventListener("resize", scheduleResizeCanvas);
+  window.addEventListener("orientationchange", scheduleResizeCanvas);
+  window.visualViewport?.addEventListener("resize", scheduleResizeCanvas);
+  document.addEventListener("fullscreenchange", () => {
+    syncFullscreenButton();
+    window.requestAnimationFrame(resizeCanvas);
+  });
+  document.addEventListener("webkitfullscreenchange", () => {
+    syncFullscreenButton();
+    window.requestAnimationFrame(resizeCanvas);
+  });
+  syncFullscreenButton();
+  updatePlatformHints();
+  window.addEventListener("orientationchange", updatePlatformHints);
+  rotateHintDismiss.addEventListener("click", () => {
+    rotateHint.classList.add("dismissed");
+  });
+  fullscreenButton.addEventListener("click", () => {
+    audio.playUiClick();
+    toggleFullscreen();
+  });
+  pauseButton.addEventListener("click", () => {
+    audio.playUiClick();
+    setPaused(!paused);
+  });
+  muteButton.addEventListener("click", () => {
+    audio.playUiClick();
+    toggleMute();
+  });
+  resumeButton.addEventListener("click", () => {
+    audio.playUiClick();
+    setPaused(false);
+  });
+  pauseRestartButton.addEventListener("click", async () => {
+    audio.playUiClick();
+    try { await resetGame(); } catch (error) {
+      console.error("重新開始時無法恢復音訊：", error);
+    }
+  });
+  posterReadButton.addEventListener("click", () => {
+    audio.playUiClick();
+    readPoster(currentPoster);
+  });
+  posterCloseButton.addEventListener("click", () => {
+    audio.playUiClick();
+    closePoster();
+  });
+  skipEscapeButton.addEventListener("click", () => {
+    audio.playUiClick();
+    completeEscapeSequence();
+  });
+  skipCaughtButton.addEventListener("click", () => {
+    audio.playUiClick();
+    caughtSequenceTimer = 0;
+    finishGame(false);
+  });
+  document.addEventListener("contextmenu", (event) => event.preventDefault());
+  document.addEventListener("touchmove", (event) => {
+    const scrollableOverlay = [startScreen, endScreen, pauseScreen].some((screen) =>
+      screen.contains(event.target) && screen.scrollHeight > screen.clientHeight);
+    if (scrollableOverlay) return;
+    event.preventDefault();
+  }, { passive: false });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (running) setPaused(true);
+      else {
+        audio.cancelNarration();
+        audio.setActive(false).catch((error) => console.error("無法淡出分頁音效：", error));
+      }
+    }
+  });
+  const updateScarePreference = () => {
+    reducedScaresEnabled = scareToggle.checked;
+    audio.setReducedScares(reducedScaresEnabled);
+  };
+  scareToggle.addEventListener("change", updateScarePreference);
+  updateScarePreference();
+
+  startButton.addEventListener("click", async () => {
+    startButton.disabled = true;
+    try {
+      tryEnterFullscreen();
+      await audio.start();
+      audio.playUiClick();
+      await resetGame();
+    } catch (error) {
+      console.error("無法啟動遊戲音效：", error);
+      startButton.textContent = "音效無法啟動，請確認瀏覽器權限後重試";
+      startButton.disabled = false;
+    }
+  });
+  restartButton.addEventListener("click", async () => {
+    audio.playUiClick();
+    try {
+      await resetGame();
+    } catch (error) {
+      console.error("無法恢復遊戲音效：", error);
+    }
+  });
+  requestAnimationFrame(gameLoop);
+}
+
+initialize();

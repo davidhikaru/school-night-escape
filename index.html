@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#040504">
+  <meta name="description" content="夜巡：最後一堂自習，走進深夜教學大樓，在手電筒與腳步聲之間找出後門。">
+  <title>夜巡：最後一堂自習</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="game-shell" aria-label="夜巡：最後一堂自習">
+    <canvas id="game-canvas" aria-label="第一人稱夜間校園走廊"></canvas>
+
+    <canvas class="fx-grain" aria-hidden="true"></canvas>
+    <div class="fx-vignette" aria-hidden="true"></div>
+    <div class="fx-scanlines" aria-hidden="true"></div>
+    <div id="fx-danger" class="fx-danger" aria-hidden="true"></div>
+
+    <header class="top-hud" aria-label="遊戲狀態">
+      <div class="hud-left">
+        <div class="time-row">
+          <span class="record-dot" aria-hidden="true"></span>
+          <time id="timecode" class="timecode">00:17:00</time>
+        </div>
+        <div id="objective-hud" class="objective-hud">目標：尋找南棟後門</div>
+      </div>
+      <div class="hud-actions">
+        <button id="mute-button" class="hud-icon-button" type="button" aria-label="靜音" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 10v4h4l5 4V6l-5 4H4Z"></path>
+            <path class="sound-waves" d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"></path>
+            <path class="mute-slash" d="m16 9 5 6m0-6-5 6"></path>
+          </svg>
+        </button>
+        <button id="pause-button" class="hud-icon-button" type="button" aria-label="暫停遊戲" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="pause-mark" d="M8 5v14m8-14v14"></path>
+            <path class="play-mark" d="m8 5 11 7-11 7V5Z"></path>
+          </svg>
+        </button>
+        <button id="fullscreen-button" class="hud-icon-button" type="button" aria-label="進入全螢幕" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="fullscreen-enter" d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"></path>
+            <path class="fullscreen-exit" d="M4 8h4V4m8 0v4h4M8 20v-4H4m16 0h-4v4"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <p id="whisper" class="whisper" aria-live="polite"></p>
+
+    <div id="reticle" class="reticle" aria-hidden="true">
+      <i></i><i></i><i></i><i></i>
+    </div>
+
+    <div class="controls" aria-label="觸控遊戲操作">
+      <div class="joystick-area">
+        <div class="noise-meter" aria-label="移動聲量">
+          <i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div id="joystick-base" class="joystick-base" aria-label="移動與平移搖桿">
+          <i class="tick tick-north"></i>
+          <i class="tick tick-east"></i>
+          <i class="tick tick-south"></i>
+          <i class="tick tick-west"></i>
+          <div id="joystick-stick" class="joystick-stick"></div>
+        </div>
+      </div>
+      <div class="action-controls">
+        <div class="stamina-meter" aria-label="屏息耐力">
+          <i id="stamina-fill"></i>
+        </div>
+        <button id="crouch-button" class="action-button crouch-button" type="button" aria-label="長按蹲下屏息" aria-pressed="false">
+          <span class="action-glyph">⌄</span>
+          <span>蹲下</span>
+        </button>
+      </div>
+    </div>
+
+    <section id="start-screen" class="screen-overlay opening-screen">
+      <div class="opening-monitor">
+        <span>CAM-N03｜北棟三樓・晚自習室走廊</span>
+        <span class="monitor-rec"><i></i> REC <time>00:17:00</time></span>
+      </div>
+      <div class="opening-copy">
+        <p class="eyebrow">夜間值勤紀錄・12/19｜非開放時段禁止逗留</p>
+        <h1>夜巡</h1>
+        <div class="title-rule"><i>◆</i></div>
+        <p class="opening-subtitle">最後一堂自習</p>
+        <p class="opening-story">原本九點半結束的晚自習，你在空教室趴著睡過了頭。醒來時手機沒有訊號，走廊鐘停在 00:17。隔壁座位的參考書還攤著，鐵捲門卻已經拉下來了。找到南棟後門，趁教官巡查的空檔離開，別讓手電筒停在你身上。</p>
+        <button id="start-button" class="start-button" type="button">戴上耳機・進入走廊</button>
+        <p id="opening-record" class="opening-record">建議開啟聲音・留意牆上的舊公告</p>
+        <div class="opening-options">
+          <label class="scare-option">
+            <input id="reduced-scares" type="checkbox">
+            <span aria-hidden="true"></span>
+            降低驚嚇音量與強閃光
+          </label>
+        </div>
+        <p class="opening-controls">左側移動・右側轉向・長按蹲下屏息・搖桿推滿衝刺・桌面 F 全螢幕 / P 暫停</p>
+        <p id="install-hint" class="install-hint hidden">iPhone 可點分享 → 加入主畫面全螢幕遊玩</p>
+      </div>
+    </section>
+
+    <aside id="rotate-hint" class="rotate-hint" aria-label="遊玩方向提示">
+      <p>建議將手機轉為橫向遊玩，走廊視野與雙手操作體驗更佳。</p>
+      <button id="rotate-hint-dismiss" type="button">仍要直向遊玩</button>
+    </aside>
+
+    <section id="pause-screen" class="screen-overlay pause-screen hidden" role="dialog" aria-modal="true" aria-live="polite">
+      <div class="end-copy">
+        <p class="eyebrow">夜間紀錄暫停</p>
+        <h2>先聽一聽</h2>
+        <p class="end-message">教學大樓的聲音停在你離開的那一刻。</p>
+        <button id="resume-button" class="start-button" type="button">繼續夜巡</button>
+        <button id="pause-restart-button" class="text-button" type="button">重新開始</button>
+      </div>
+    </section>
+
+    <section id="escape-screen" class="escape-screen hidden" aria-live="polite">
+      <p id="escape-caption">鐵門在身後慢慢闔上。</p>
+      <button id="skip-escape-button" type="button">略過過場</button>
+    </section>
+
+    <button id="skip-caught-button" class="skip-caught-button hidden" type="button">略過</button>
+
+    <section id="end-screen" class="screen-overlay end-screen hidden" role="dialog" aria-modal="true" aria-live="assertive">
+      <div class="end-copy">
+        <p id="end-eyebrow" class="eyebrow">00:17・紀錄中止</p>
+        <h2 id="end-title">點名完畢</h2>
+        <p id="end-message" class="end-message">巡邏紀錄已歸檔。</p>
+        <div id="end-results" class="end-results"></div>
+        <button id="restart-button" class="start-button" type="button">再挑戰一次</button>
+      </div>
+    </section>
+
+    <div id="poster-prompt" class="poster-prompt" aria-live="polite"></div>
+    <button id="poster-read-button" class="poster-read-button hidden" type="button">檢視公告</button>
+    <section id="poster-panel" class="poster-panel hidden" role="dialog" aria-modal="false" aria-labelledby="poster-title">
+      <p class="poster-channel">校務公告・紙本留存</p>
+      <h2 id="poster-title"></h2>
+      <p id="poster-text"></p>
+      <button id="poster-close-button" class="text-button" type="button">收起</button>
+    </section>
+  </main>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
