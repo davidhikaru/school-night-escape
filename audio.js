@@ -16,6 +16,12 @@ export class AudioEngine {
     this.convolver = null;
     this.dreadBus = null;
     this.dreadGain = null;
+    this.scoreBus = null;
+    this.scoreFilter = null;
+    this.scoreLevel = 0.11;
+    this.bellDelay = null;
+    this.bellWet = null;
+    this.glottalWave = null;
     this.guardSource = null;
     this.exitSource = null;
     this.playerSource = null;
@@ -35,6 +41,8 @@ export class AudioEngine {
     this.dripTimer = 0;
     this.rustleCooldown = 0;
     this.machineClickTimer = 24 + Math.random() * 18;
+    this.scoreNoteTimer = 6 + Math.random() * 5;
+    this.voiceTimer = 16 + Math.random() * 10;
     this.active = false;
     this.reducedScares = false;
     this.muted = false;
@@ -100,7 +108,44 @@ export class AudioEngine {
       this.dreadBus.connect(this.compressor);
       this.dreadGain = this.dreadBus.gain;
 
+      this.scoreFilter = this.context.createBiquadFilter();
+      this.scoreFilter.type = "lowpass";
+      this.scoreFilter.frequency.value = 480;
+      this.scoreFilter.Q.value = 0.7;
+      this.scoreBus = this.context.createGain();
+      this.scoreBus.gain.value = 0;
+      this.scoreFilter.connect(this.scoreBus);
+      this.scoreBus.connect(this.compressor);
+      this.scoreBus.connect(this.reverbBus);
+
+      this.bellDelay = this.context.createDelay(1.4);
+      this.bellDelay.delayTime.value = 0.29;
+      const bellFeedback = this.context.createGain();
+      bellFeedback.gain.value = 0.41;
+      const bellTone = this.context.createBiquadFilter();
+      bellTone.type = "lowpass";
+      bellTone.frequency.value = 1650;
+      bellTone.Q.value = 0.8;
+      const bellWobble = this.context.createOscillator();
+      const bellWobbleGain = this.context.createGain();
+      bellWobble.type = "sine";
+      bellWobble.frequency.value = 0.33;
+      bellWobbleGain.gain.value = 0.014;
+      bellWobble.connect(bellWobbleGain);
+      bellWobbleGain.connect(this.bellDelay.delayTime);
+      bellWobble.start();
+      this.bellWet = this.context.createGain();
+      this.bellWet.gain.value = 0.46;
+      this.bellDelay.connect(bellTone);
+      bellTone.connect(bellFeedback);
+      bellFeedback.connect(this.bellDelay);
+      bellTone.connect(this.bellWet);
+      this.bellWet.connect(this.compressor);
+      this.bellWet.connect(this.reverbBus);
+      this.persistentSources.push(bellWobble);
+
       this.noiseBuffer = this.createNoiseBuffer(1.2);
+      this.glottalWave = this.createGlottalWave();
       this.guardSource = this.createPanner("教官腳步與衣物摩擦", this.effectsBus, 0.88, 58, true);
       this.exitSource = this.createPanner("南棟後門變壓器", this.ambienceBus, 0.56, 42, true);
       this.playerSource = this.createPanner("玩家腳步與呼吸", this.effectsBus, 0.78, 28, false);
@@ -117,6 +162,7 @@ export class AudioEngine {
         this.persistentSources.push(oscillator);
       }
       this.createAmbientSounds();
+      this.createScore();
     }
     if (this.context.state !== "running") await this.context.resume();
     await this.setActive(true);
@@ -160,6 +206,58 @@ export class AudioEngine {
       }
     }
     return impulse;
+  }
+
+  /* 以較柔的諧波列近似聲帶脈衝，供遠距人聲共振使用 */
+  createGlottalWave() {
+    const harmonics = 28;
+    const real = new Float32Array(harmonics);
+    const imag = new Float32Array(harmonics);
+    for (let index = 1; index < harmonics; index += 1) {
+      imag[index] = 1 / (index * index);
+    }
+    return this.context.createPeriodicWave(real, imag, { disableNormalization: false });
+  }
+
+  /* 以失諧低音墊與緩慢濾波起伏鋪一層陰森配樂 */
+  createScore() {
+    const now = this.context.currentTime;
+    const pads = [
+      [49, "sine", 0.045, -7],
+      [49.7, "sine", 0.038, 9],
+      [73.4, "triangle", 0.028, -4],
+      [98.1, "sine", 0.018, 6],
+      [146.8, "sine", 0.01, -11]
+    ];
+    for (const [frequency, type, volume, detune] of pads) {
+      const oscillator = this.context.createOscillator();
+      const gain = this.context.createGain();
+      oscillator.type = type;
+      oscillator.frequency.value = frequency;
+      oscillator.detune.value = detune;
+      gain.gain.value = volume;
+      oscillator.connect(gain);
+      gain.connect(this.scoreFilter);
+      oscillator.start(now);
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      };
+      this.persistentSources.push(oscillator);
+    }
+    const lfo = this.context.createOscillator();
+    const lfoGain = this.context.createGain();
+    lfo.type = "sine";
+    lfo.frequency.value = 0.047;
+    lfoGain.gain.value = 90;
+    lfo.connect(lfoGain);
+    lfoGain.connect(this.scoreFilter.frequency);
+    lfo.start(now);
+    lfo.onended = () => {
+      lfo.disconnect();
+      lfoGain.disconnect();
+    };
+    this.persistentSources.push(lfo);
   }
 
   /* 建立 60Hz 安全門變壓器、廁所滴水與南棟機台固定音源 */
@@ -330,6 +428,14 @@ export class AudioEngine {
     this.reverbBus.gain.setTargetAtTime(active ? 0.18 : 0, now, active ? 0.2 : 0.04);
     this.dreadGain.cancelScheduledValues(now);
     this.dreadGain.setTargetAtTime(active ? this.dreadLevel : 0, now, active ? 0.8 : 0.06);
+    if (this.scoreBus) {
+      this.scoreBus.gain.cancelScheduledValues(now);
+      this.scoreBus.gain.setTargetAtTime(active ? this.scoreLevel : 0, now, active ? 0.7 : 0.05);
+    }
+    if (this.bellWet) {
+      this.bellWet.gain.cancelScheduledValues(now);
+      this.bellWet.gain.setTargetAtTime(active ? 0.46 : 0, now, active ? 0.12 : 0.04);
+    }
     if (active && this.context.state !== "running") await this.context.resume();
     if (active) this.flushPendingBells();
   }
@@ -360,15 +466,27 @@ export class AudioEngine {
     const ambienceChanged = Math.abs(ambienceBase - this.ambienceBase) > 0.025;
     this.ambienceBase = ambienceBase;
     this.dreadLevel = level;
-    if (!quietChanged && !levelChanged && !ambienceChanged) return;
+    const scoreLevel = silence
+      ? 0.018
+      : 0.09 + Math.min(0.05, tension * 0.04) + (threat > 0.4 ? 0.02 : 0);
+    const scoreChanged = Math.abs(scoreLevel - this.scoreLevel) > 0.008;
+    if (!quietChanged && !levelChanged && !ambienceChanged && !scoreChanged) return;
     const now = this.context.currentTime;
-    this.dreadGain.cancelScheduledValues(now);
-    this.dreadGain.setTargetAtTime(this.active ? level : 0, now, nearMiss ? 0.18 : 0.8);
+    if (quietChanged || levelChanged || ambienceChanged) {
+      this.dreadGain.cancelScheduledValues(now);
+      this.dreadGain.setTargetAtTime(this.active ? level : 0, now, nearMiss ? 0.18 : 0.8);
+    }
     if ((quietChanged || ambienceChanged) && this.active) {
       this.ambienceBus.gain.cancelScheduledValues(now);
       this.ambienceBus.gain.setTargetAtTime(this.ambienceBase, now, silence ? 0.12 : 0.75);
       this.reverbReturn.gain.cancelScheduledValues(now);
       this.reverbReturn.gain.setTargetAtTime(silence ? 0.012 : 0.22, now, silence ? 0.05 : 0.75);
+    }
+    if (this.scoreBus && this.active && scoreChanged) {
+      this.scoreLevel = scoreLevel;
+      this.scoreBus.gain.cancelScheduledValues(now);
+      this.scoreBus.gain.setTargetAtTime(scoreLevel, now, silence ? 0.1 : 0.7);
+      this.scoreFilter.frequency.setTargetAtTime(silence ? 220 : 420 + tension * 180, now, 0.6);
     }
   }
 
@@ -385,6 +503,17 @@ export class AudioEngine {
       this.active ? this.ambienceBase : 0,
       now + Math.max(0.06, duration) + 0.2
     );
+    if (this.scoreBus) {
+      const scoreGain = this.scoreBus.gain;
+      scoreGain.cancelScheduledValues(now);
+      scoreGain.setValueAtTime(Math.max(0.0001, scoreGain.value), now);
+      scoreGain.linearRampToValueAtTime(0.0001, now + (vacuum ? 0.018 : 0.045));
+      scoreGain.setValueAtTime(0.0001, now + Math.max(0.06, duration));
+      scoreGain.linearRampToValueAtTime(
+        this.active ? this.scoreLevel : 0,
+        now + Math.max(0.06, duration) + 0.24
+      );
+    }
     if (vacuum && this.reverbReturn) {
       const returnGain = this.reverbReturn.gain;
       returnGain.cancelScheduledValues(now);
@@ -437,10 +566,13 @@ export class AudioEngine {
     this.rustleCooldown = 0;
     this.machineClickTimer = 24 + Math.random() * 18;
     this.dripTimer = 8 + Math.random() * 8;
+    this.scoreNoteTimer = 5 + Math.random() * 4;
+    this.voiceTimer = 14 + Math.random() * 8;
     this.escapeOutdoor = false;
     this.dreadQuiet = false;
     this.dreadLevel = 0;
     this.ambienceBase = 0.2;
+    this.scoreLevel = 0.11;
     for (const source of this.outdoorSources) {
       try { source.stop(); } catch { source.disconnect?.(); }
     }
@@ -449,7 +581,7 @@ export class AudioEngine {
       const now = this.context.currentTime;
       for (const bus of [
         this.ambienceBus, this.outdoorBus, this.reverbReturn, this.dreadBus,
-        this.effectsBus, this.paBus
+        this.effectsBus, this.paBus, this.scoreBus, this.bellWet
       ]) {
         if (!bus?.gain) continue;
         bus.gain.cancelScheduledValues(now);
@@ -460,6 +592,8 @@ export class AudioEngine {
       this.reverbReturn?.gain.setTargetAtTime(this.active ? 0.22 : 0, now, 0.06);
       this.effectsBus?.gain.setTargetAtTime(this.active ? 0.86 : 0, now, 0.06);
       this.paBus?.gain.setTargetAtTime(this.active ? 0.82 : 0, now, 0.06);
+      this.scoreBus?.gain.setTargetAtTime(this.active ? this.scoreLevel : 0, now, 0.18);
+      this.bellWet?.gain.setTargetAtTime(this.active ? 0.46 : 0, now, 0.08);
     }
   }
 
@@ -489,12 +623,12 @@ export class AudioEngine {
     return noise;
   }
 
-  /* 合成教官皮鞋踏步，偶爾混入衣物摩擦或短促靜電 */
+  /* 合成奶龍教官沉重踏步，偶爾混入衣物摩擦或短促靜電 */
   playGuardFootstep() {
     if (!this.context || this.context.state !== "running") return;
-    this.playImpact(this.guardSource, 88, 0.24, 0.14);
-    this.playFilteredNoise(this.guardSource, 1750 + Math.random() * 500, 0.13, 0.075);
-    if (Math.random() < 0.28) this.playFilteredNoise(this.guardSource, 1800, 0.035, 0.065);
+    this.playImpact(this.guardSource, 62, 0.3, 0.2);
+    this.playFilteredNoise(this.guardSource, 420 + Math.random() * 180, 0.1, 0.11, "lowpass");
+    if (Math.random() < 0.22) this.playFilteredNoise(this.guardSource, 980, 0.03, 0.07);
     else if (Math.random() < 0.12) this.playWalkieTalkieBurst("guard", 0.02);
   }
 
@@ -543,7 +677,7 @@ export class AudioEngine {
     for (const item of pending) this.playSchoolBell(item.variant, Math.max(0.04, item.delay));
   }
 
-  /* 以失諧、下滑與不協和泛音播放全校鐘聲，保留廣播距離感 */
+  /* 以完整鐘句、失諧下滑與水波延遲播放全校鐘聲 */
   playSchoolBell(variant = "single", delay = 0) {
     if (this.muted || !Number.isFinite(delay) || delay < 0) return;
     if (!this.context || this.context.state !== "running") {
@@ -551,33 +685,36 @@ export class AudioEngine {
       return;
     }
     const patterns = new Map([
-      ["opening", [[311, 0, 1.15], [329.6, 0.38, 1.2], [233, 0.92, 1.35], [155.5, 1.48, 1.7]]],
-      ["single", [[277.2, 0, 2.15]]],
-      ["warning", [[370, 0, 1.05], [261.6, 0.46, 1.55], [185, 1.02, 1.7]]],
-      ["nearExit", [[196, 0, 1.55], [207.7, 0.58, 1.85]]]
+      ["opening", [[311, 0, 1.55], [329.6, 0.42, 1.62], [277.2, 0.9, 1.7], [233, 1.42, 1.85], [196, 2.02, 2.15], [155.5, 2.68, 2.4]]],
+      ["single", [[277.2, 0, 2.55], [261.6, 0.72, 2.35], [233, 1.48, 2.5]]],
+      ["warning", [[370, 0, 1.35], [311, 0.38, 1.45], [261.6, 0.82, 1.7], [207.7, 1.32, 1.9], [185, 1.86, 2.15]]],
+      ["nearExit", [[196, 0, 1.85], [207.7, 0.52, 1.95], [185, 1.12, 2.15], [155.5, 1.78, 2.35]]]
     ]);
     const notes = patterns.get(variant) || patterns.get("single");
     const now = this.context.currentTime + delay;
     const output = this.paSource;
     const strikeScale = this.reducedScares ? 0.62 : 1;
-    const bend = this.reducedScares ? 0.985 : 0.93;
+    const bend = this.reducedScares ? 0.985 : 0.91;
     this.playImpact(output, 92, 0.07 * strikeScale, 0.11, delay, "triangle");
     this.playFilteredNoise(output, 980, 0.045 * strikeScale, 0.22, "bandpass", delay + 0.015);
-    this.playBellDrone(now, this.reducedScares ? 1.4 : 2.3, strikeScale);
+    this.playBellDrone(now, this.reducedScares ? 2.1 : 3.4, strikeScale);
 
     for (const [fundamental, offset, duration] of notes) {
       const start = now + offset;
       const partials = this.reducedScares
         ? [[1, 0.1], [1.414, 0.04], [2.02, 0.028]]
-        : [[1, 0.12], [1.414, 0.055], [2.13, 0.04], [2.76, 0.03], [5.07, 0.016]];
+        : [[1, 0.125], [1.414, 0.058], [2.13, 0.042], [2.76, 0.032], [3.91, 0.02], [5.07, 0.016]];
       for (const [ratio, level] of partials) {
         const tone = this.context.createOscillator();
         const beat = this.context.createOscillator();
         const band = this.context.createBiquadFilter();
         const envelope = this.context.createGain();
         const beatGain = this.context.createGain();
+        const wobble = this.context.createOscillator();
+        const wobbleGain = this.context.createGain();
         tone.type = "sine";
         beat.type = "sine";
+        wobble.type = "sine";
         tone.frequency.setValueAtTime(fundamental * ratio, start);
         tone.frequency.exponentialRampToValueAtTime(
           Math.max(42, fundamental * ratio * bend),
@@ -590,34 +727,44 @@ export class AudioEngine {
         );
         tone.detune.value = (Math.random() - 0.5) * (this.reducedScares ? 6 : 18);
         beat.detune.value = (Math.random() - 0.5) * (this.reducedScares ? 8 : 27);
+        wobble.frequency.value = 0.7 + Math.random() * 0.55;
+        wobbleGain.gain.value = this.reducedScares ? 4 : 11;
+        wobble.connect(wobbleGain);
+        wobbleGain.connect(tone.detune);
         band.type = "bandpass";
         band.frequency.value = Math.max(180, Math.min(2400, fundamental * ratio * 1.08));
         band.Q.value = 1.15;
         envelope.gain.setValueAtTime(0.0001, start);
-        envelope.gain.linearRampToValueAtTime(level * strikeScale, start + 0.02);
+        envelope.gain.linearRampToValueAtTime(level * strikeScale, start + 0.028);
         beatGain.gain.value = this.reducedScares ? 0.28 : 0.46;
-        const stopAt = start + duration + 0.12;
-        const fadeAt = Math.max(start + 0.18, stopAt - 0.32);
-        envelope.gain.setTargetAtTime(0.0001, fadeAt, Math.max(0.04, duration * 0.34));
+        const stopAt = start + duration + 0.28;
+        const fadeAt = Math.max(start + 0.22, stopAt - 0.55);
+        envelope.gain.setTargetAtTime(0.0001, fadeAt, Math.max(0.06, duration * 0.38));
         envelope.gain.setValueAtTime(0.0001, stopAt - 0.02);
         tone.connect(band);
         beat.connect(beatGain);
         beatGain.connect(band);
         band.connect(envelope);
         envelope.connect(this.broadcastSaturator);
+        if (this.bellDelay) envelope.connect(this.bellDelay);
         tone.start(start);
         beat.start(start);
+        wobble.start(start);
         tone.stop(stopAt);
         beat.stop(stopAt);
+        wobble.stop(stopAt);
         tone.onended = () => {
           tone.disconnect();
           beat.disconnect();
+          wobble.disconnect();
+          wobbleGain.disconnect();
           beatGain.disconnect();
           band.disconnect();
           envelope.disconnect();
         };
       }
     }
+    if (!this.reducedScares) this.playDistantVoice(delay + 2.4, 0.034);
   }
 
   /* 鐘聲底下墊一層緩慢下滑的低鳴，讓報時聽起來不對勁 */
@@ -971,6 +1118,7 @@ export class AudioEngine {
       subGain.disconnect();
     };
     this.playFilteredNoise(this.playerSource, 6400, 0.028 * scale, 0.24, "highpass", 0.68);
+    if (!this.reducedScares) this.playCloseVoice(0.08, 0.07);
   }
 
   /* 以貼臉尖叫、失諧嘶吼與胸口重擊做真正的突襲音 */
@@ -1216,5 +1364,166 @@ export class AudioEngine {
       this.playMachineClick();
       this.machineClickTimer = 34 + Math.random() * 38;
     }
+    this.scoreNoteTimer -= delta;
+    if (this.scoreNoteTimer <= 0) {
+      this.scoreNoteTimer = 7.5 + Math.random() * 8;
+      this.playScoreNote(tension);
+    }
+    this.voiceTimer -= delta;
+    if (this.voiceTimer <= 0) {
+      this.voiceTimer = 18 + Math.random() * 16;
+      if (tension > 0.32 && Math.random() < 0.62) this.playDistantVoice(0, 0.03 + tension * 0.012);
+    }
+  }
+
+  /* 偶爾落下失諧的高音，讓配樂聽起來像空教室裡走音的琴 */
+  playScoreNote(tension = 0) {
+    if (!this.context || this.context.state !== "running" || !this.scoreFilter || this.muted) return;
+    const notes = tension > 0.62
+      ? [311.1, 329.6, 369.9, 415.3]
+      : [233.1, 246.9, 277.2, 311.1, 349.2];
+    const frequency = notes[Math.floor(Math.random() * notes.length)];
+    const now = this.context.currentTime;
+    const tone = this.context.createOscillator();
+    const overtone = this.context.createOscillator();
+    const gain = this.context.createGain();
+    const overtoneGain = this.context.createGain();
+    tone.type = "sine";
+    overtone.type = "sine";
+    tone.frequency.value = frequency;
+    overtone.frequency.value = frequency * 2.01;
+    tone.detune.value = (Math.random() - 0.5) * 14;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.028, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+    overtoneGain.gain.value = 0.22;
+    tone.connect(gain);
+    overtone.connect(overtoneGain);
+    overtoneGain.connect(gain);
+    gain.connect(this.scoreFilter);
+    tone.start(now);
+    overtone.start(now);
+    tone.stop(now + 2.85);
+    overtone.stop(now + 2.85);
+    tone.onended = () => {
+      tone.disconnect();
+      overtone.disconnect();
+      overtoneGain.disconnect();
+      gain.disconnect();
+    };
+  }
+
+  /* 以聲帶脈衝與母音共振合成遠距人聲，避免使用平板朗讀 */
+  playDistantVoice(delay = 0, volume = 0.032) {
+    if (!this.context || this.context.state !== "running" || this.muted || !this.active) return;
+    const angle = Math.random() * Math.PI * 2;
+    const distance = 3.2 + Math.random() * 4.5;
+    this.setPosition(
+      this.cueSource,
+      this.listenerPosition.x + Math.cos(angle) * distance,
+      this.listenerPosition.y + Math.sin(angle) * distance,
+      1.25,
+      this.context.currentTime
+    );
+    this.playFormantVoice(this.cueSource, {
+      delay,
+      volume,
+      pitch: 168 + Math.random() * 36,
+      duration: 1.15 + Math.random() * 0.45,
+      vowel: Math.random() < 0.5 ? "a" : "o",
+      breath: 0.42
+    });
+  }
+
+  /* 貼耳短促氣息與低鳴，只在回頭驚嚇時出現 */
+  playCloseVoice(delay = 0, volume = 0.06) {
+    if (!this.context || this.context.state !== "running" || this.muted) return;
+    this.playFormantVoice(this.playerSource, {
+      delay,
+      volume,
+      pitch: 132 + Math.random() * 18,
+      duration: 0.42,
+      vowel: "u",
+      breath: 0.7
+    });
+  }
+
+  /* 以共振峰濾出母音，並混入氣音，讓人聲聽起來像走廊盡頭的低語 */
+  playFormantVoice(source, options) {
+    if (!this.context || this.context.state !== "running" || !this.glottalWave || !source) return;
+    const delay = Math.max(0, options.delay || 0);
+    const volume = options.volume || 0.03;
+    const duration = options.duration || 1;
+    const pitch = options.pitch || 160;
+    const breath = options.breath || 0.4;
+    const vowels = {
+      a: [730, 1090, 2440],
+      o: [570, 840, 2410],
+      u: [320, 870, 2240]
+    };
+    const formants = vowels[options.vowel] || vowels.a;
+    const now = this.context.currentTime + delay;
+    const voice = this.context.createOscillator();
+    const voiceGain = this.context.createGain();
+    const noise = this.context.createBufferSource();
+    const noiseFilter = this.context.createBiquadFilter();
+    const noiseGain = this.context.createGain();
+    const mix = this.context.createGain();
+    const vibrato = this.context.createOscillator();
+    const vibratoGain = this.context.createGain();
+    voice.setPeriodicWave(this.glottalWave);
+    voice.frequency.setValueAtTime(pitch, now);
+    voice.frequency.exponentialRampToValueAtTime(Math.max(90, pitch * 0.92), now + duration);
+    vibrato.frequency.value = 4.6 + Math.random() * 0.8;
+    vibratoGain.gain.value = 5.5;
+    vibrato.connect(vibratoGain);
+    vibratoGain.connect(voice.frequency);
+    voiceGain.gain.value = 0.55;
+    voice.connect(voiceGain);
+    noise.buffer = this.noiseBuffer;
+    noise.loop = true;
+    noiseFilter.type = "bandpass";
+    noiseFilter.frequency.value = 1800;
+    noiseFilter.Q.value = 0.7;
+    noiseGain.gain.value = breath;
+    noise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    const formantNodes = [];
+    for (const [index, frequency] of formants.entries()) {
+      const filter = this.context.createBiquadFilter();
+      const gain = this.context.createGain();
+      filter.type = "bandpass";
+      filter.frequency.value = frequency;
+      filter.Q.value = index === 0 ? 8.5 : 11;
+      gain.gain.value = index === 0 ? 1 : index === 1 ? 0.62 : 0.28;
+      voiceGain.connect(filter);
+      noiseGain.connect(filter);
+      filter.connect(gain);
+      gain.connect(mix);
+      formantNodes.push(filter, gain);
+    }
+    mix.gain.setValueAtTime(0.0001, now);
+    mix.gain.linearRampToValueAtTime(volume, now + 0.16);
+    mix.gain.setValueAtTime(volume * 0.82, now + duration * 0.55);
+    mix.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    mix.connect(source.input);
+    mix.connect(this.reverbBus);
+    voice.start(now);
+    vibrato.start(now);
+    noise.start(now);
+    voice.stop(now + duration + 0.02);
+    vibrato.stop(now + duration + 0.02);
+    noise.stop(now + duration + 0.02);
+    voice.onended = () => {
+      voice.disconnect();
+      vibrato.disconnect();
+      vibratoGain.disconnect();
+      voiceGain.disconnect();
+      noise.disconnect();
+      noiseFilter.disconnect();
+      noiseGain.disconnect();
+      mix.disconnect();
+      for (const node of formantNodes) node.disconnect();
+    };
   }
 }
