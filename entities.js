@@ -4,6 +4,9 @@ import { GAME_CONFIG, HIDE_TILES, MAP_COLUMNS, MAP_ROWS, TILE_MAP } from "./conf
 const MAP_SIZE = MAP_COLUMNS * MAP_ROWS;
 const PATH_CACHE_LIMIT = 512;
 const pathCache = new Map();
+const pathCosts = new Int16Array(MAP_SIZE);
+const pathParents = new Int32Array(MAP_SIZE);
+const pathClosed = new Uint8Array(MAP_SIZE);
 const PATH_DIRECTIONS = Object.freeze([
   Object.freeze([1, 0]),
   Object.freeze([-1, 0]),
@@ -19,8 +22,36 @@ export function isSolidTile(x, y) {
     tile === "E" || tile === "D" || tile === "V";
 }
 
+const LOS_RAY = {
+  distance: 0,
+  side: 0,
+  mapX: 0,
+  mapY: 0,
+  hitX: 0,
+  hitY: 0,
+  wallU: 0,
+  tile: ".",
+  hit: false
+};
+
+/* 建立可重用的射線結果物件，避免熱路徑每幀配置新物件 */
+export function createRayHit() {
+  return {
+    distance: 0,
+    side: 0,
+    mapX: 0,
+    mapY: 0,
+    hitX: 0,
+    hitY: 0,
+    wallU: 0,
+    tile: ".",
+    hit: false
+  };
+}
+
 /* 使用 DDA 逐格尋找最近的牆面，供渲染、遮擋與 AI 共用 */
-export function castRay(origin, angle, maxDistance = 40) {
+export function castRay(origin, angle, maxDistance = 40, out = null) {
+  const result = out || createRayHit();
   const directionX = Math.cos(angle);
   const directionY = Math.sin(angle);
   let mapX = Math.floor(origin.x);
@@ -54,22 +85,29 @@ export function castRay(origin, angle, maxDistance = 40) {
     if (isSolidTile(mapX, mapY)) {
       const hitX = origin.x + directionX * distance;
       const hitY = origin.y + directionY * distance;
-      const wallU = side === 0 ? hitY - Math.floor(hitY) : hitX - Math.floor(hitX);
-      return { distance, side, mapX, mapY, hitX, hitY, wallU, tile, hit: true };
+      result.distance = distance;
+      result.side = side;
+      result.mapX = mapX;
+      result.mapY = mapY;
+      result.hitX = hitX;
+      result.hitY = hitY;
+      result.wallU = side === 0 ? hitY - Math.floor(hitY) : hitX - Math.floor(hitX);
+      result.tile = tile;
+      result.hit = true;
+      return result;
     }
   }
 
-  return {
-    distance: maxDistance,
-    side,
-    mapX,
-    mapY,
-    hitX: origin.x + directionX * maxDistance,
-    hitY: origin.y + directionY * maxDistance,
-    wallU: 0,
-    tile,
-    hit: false
-  };
+  result.distance = maxDistance;
+  result.side = side;
+  result.mapX = mapX;
+  result.mapY = mapY;
+  result.hitX = origin.x + directionX * maxDistance;
+  result.hitY = origin.y + directionY * maxDistance;
+  result.wallU = 0;
+  result.tile = tile;
+  result.hit = false;
+  return result;
 }
 
 /* 以最近牆面距離判斷兩個世界座標之間是否有遮擋 */
@@ -78,7 +116,7 @@ export function hasLineOfSight(from, to) {
   const dy = to.y - from.y;
   const distance = Math.hypot(dx, dy);
   if (distance < 0.001) return true;
-  const ray = castRay(from, Math.atan2(dy, dx), distance + 0.025);
+  const ray = castRay(from, Math.atan2(dy, dx), distance + 0.025, LOS_RAY);
   return !ray.hit || ray.distance >= distance - 0.035;
 }
 
@@ -127,11 +165,10 @@ export function findPath(start, target) {
   const cacheKey = startIndex * MAP_SIZE + targetIndex;
   const cachedPath = pathCache.get(cacheKey);
   if (cachedPath) {
-    const result = cachedPath.map((point) => ({ ...point }));
-    if (result.length && Math.hypot(result[result.length - 1].x - target.x, result[result.length - 1].y - target.y) > 0.08) {
-      result.push({ x: target.x, y: target.y });
+    if (cachedPath.length && Math.hypot(cachedPath[cachedPath.length - 1].x - target.x, cachedPath[cachedPath.length - 1].y - target.y) > 0.08) {
+      return cachedPath.concat([{ x: target.x, y: target.y }]);
     }
-    return result;
+    return cachedPath;
   }
   if (startIndex === targetIndex) {
     return Math.hypot(target.x - start.x, target.y - start.y) > 0.08
@@ -139,11 +176,12 @@ export function findPath(start, target) {
       : [];
   }
 
-  const costs = new Int16Array(MAP_SIZE);
+  const costs = pathCosts;
+  const parents = pathParents;
+  const closed = pathClosed;
   costs.fill(32767);
-  const parents = new Int32Array(MAP_SIZE);
   parents.fill(-1);
-  const closed = new Uint8Array(MAP_SIZE);
+  closed.fill(0);
   const open = [];
   costs[startIndex] = 0;
   heapPush(open, { index: startIndex, score: Math.abs(targetX - startX) + Math.abs(targetY - startY) });
@@ -190,7 +228,7 @@ function cachePath(key, path) {
   if (pathCache.size >= PATH_CACHE_LIMIT && !pathCache.has(key)) {
     pathCache.delete(pathCache.keys().next().value);
   }
-  pathCache.set(key, path.map((point) => ({ ...point })));
+  pathCache.set(key, path.slice());
 }
 
 /* 建立採用固定數值的第一人稱玩家狀態 */
@@ -302,24 +340,28 @@ function setGuardPath(guard, target) {
 
 /* 讓教官沿著可行走格線返回最近的巡邏路徑點 */
 function returnToNearestPatrol(guard) {
-  let best = null;
-  for (let index = 0; index < GAME_CONFIG.guardPatrolRoute.length; index += 1) {
-    const waypoint = GAME_CONFIG.guardPatrolRoute[index];
-    const path = findPath(guard, waypoint);
-    if (!path.length && Math.hypot(guard.x - waypoint.x, guard.y - waypoint.y) > 0.08) continue;
-    if (!best || path.length < best.path.length) best = { index, waypoint, path };
-  }
-  if (!best) {
-    guard.state = "PATROL";
-    guard.path = [];
+  const ranked = GAME_CONFIG.guardPatrolRoute
+    .map((waypoint, index) => ({
+      index,
+      waypoint,
+      distance: Math.hypot(guard.x - waypoint.x, guard.y - waypoint.y)
+    }))
+    .sort((left, right) => left.distance - right.distance);
+
+  for (const candidate of ranked) {
+    const path = findPath(guard, candidate.waypoint);
+    if (!path.length && candidate.distance > 0.08) continue;
+    guard.patrolIndex = candidate.index;
+    guard.path = path;
     guard.pathIndex = 0;
+    guard.returningToPatrol = true;
+    guard.state = "INVESTIGATE";
     return;
   }
-  guard.patrolIndex = best.index;
-  guard.path = best.path;
+
+  guard.state = "PATROL";
+  guard.path = [];
   guard.pathIndex = 0;
-  guard.returningToPatrol = true;
-  guard.state = "INVESTIGATE";
 }
 
 /* 接收玩家噪音並設定查探目標，尋路失敗時安全退回巡邏 */

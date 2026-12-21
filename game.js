@@ -14,6 +14,7 @@ import {
   castRay,
   createGuard,
   createPlayer,
+  createRayHit,
   hasLineOfSight,
   reportNoise,
   updateGuard,
@@ -61,6 +62,7 @@ const pauseRestartButton = document.querySelector("#pause-restart-button");
 const rotateHint = document.querySelector("#rotate-hint");
 const rotateHintDismiss = document.querySelector("#rotate-hint-dismiss");
 const installHint = document.querySelector("#install-hint");
+const playFullscreenHint = document.querySelector("#play-fullscreen-hint");
 const audio = new AudioEngine();
 const exitPosition = { x: EXIT_TILE.x + 0.5, y: EXIT_TILE.y + 0.5 };
 function findWalkableApproach(tile) {
@@ -204,8 +206,32 @@ let posterAudioCooldown = 0;
 let southernBellPlayed = false;
 let mapBellPlayed = false;
 let resizeTimeout = 0;
+let immersiveFallback = false;
+let playFullscreenHintTimer = 0;
+let grainTile = null;
+let needsRedraw = true;
+let lastHudBars = -1;
+let lastHudNoiseActive = null;
+let lastHudStaminaLevel = -1;
+let lastHudStaminaLow = null;
+let lastHudStaminaVisible = null;
+let lastHudCrouching = null;
+let lastHudTimecode = "";
+let lastDangerKey = "";
+let frameGuardSeesPlayer = false;
 const fogLut = new Float32Array(32 * 64 + 1);
 const exitGlowLut = new Float32Array(32 * 64 + 1);
+const renderRay = createRayHit();
+const lightRay = createRayHit();
+const tensionRay = createRayHit();
+const surfaceLight = {
+  baseLight: 0,
+  warm: 0,
+  cold: 0,
+  flash: 0,
+  exitGlow: 0,
+  signFlicker: 0
+};
 
 /* 在指定範圍內產生一次隨機時間，避免事件節奏固定 */
 function randomBetween(minimum, maximum) {
@@ -222,7 +248,7 @@ function safeVibrate(pattern) {
 
 for (let index = 0; index < fogLut.length; index += 1) {
   const distance = index / 64;
-  fogLut[index] = 0.11 * Math.exp(-distance * 2);
+  fogLut[index] = GAME_CONFIG.fogStrength * Math.exp(-distance * GAME_CONFIG.fogFalloff);
   exitGlowLut[index] = 0.035 * Math.exp(-distance * 1.6);
 }
 
@@ -245,13 +271,14 @@ function createRandom(seed) {
   };
 }
 
-/* 預先產生低解析度顆粒貼圖，避免全螢幕 SVG 濾鏡持續耗用 GPU */
-function createGrainOverlay() {
-  const grainCanvas = document.querySelector(".fx-grain");
-  grainCanvas.width = Math.max(1, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1)));
-  grainCanvas.height = Math.max(1, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1)));
-  const grainContext = grainCanvas.getContext("2d");
-  const image = grainContext.createImageData(grainCanvas.width, grainCanvas.height);
+/* 預先產生 128 像素顆粒磁磚，縮放時只重複鋪上覆蓋層 */
+function createGrainTile() {
+  if (grainTile) return grainTile;
+  grainTile = document.createElement("canvas");
+  grainTile.width = 128;
+  grainTile.height = 128;
+  const grainContext = grainTile.getContext("2d");
+  const image = grainContext.createImageData(128, 128);
   const random = createRandom(8173);
   for (let index = 0; index < image.data.length; index += 4) {
     const level = Math.floor(random() * 256);
@@ -261,6 +288,23 @@ function createGrainOverlay() {
     image.data[index + 3] = 24;
   }
   grainContext.putImageData(image, 0, 0);
+  return grainTile;
+}
+
+/* 以重複磁磚鋪滿顆粒覆蓋層，避免每次縮放重建全螢幕雜訊 */
+function createGrainOverlay() {
+  const grainCanvas = document.querySelector(".fx-grain");
+  const width = Math.max(1, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1)));
+  const height = Math.max(1, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1)));
+  grainCanvas.width = width;
+  grainCanvas.height = height;
+  const grainContext = grainCanvas.getContext("2d");
+  const tile = createGrainTile();
+  for (let y = 0; y < height; y += 128) {
+    for (let x = 0; x < width; x += 128) {
+      grainContext.drawImage(tile, x, y);
+    }
+  }
 }
 
 /* 建立離屏材質並保留像素資料供地板與天花板取樣 */
@@ -274,6 +318,8 @@ function makeTexture(width, height, paint) {
     canvas: surface,
     width,
     height,
+    wrapX: (width & (width - 1)) === 0 ? width - 1 : 0,
+    wrapY: (height & (height - 1)) === 0 ? height - 1 : 0,
     pixels: new Uint32Array(surfaceContext.getImageData(0, 0, width, height).data.buffer)
   };
 }
@@ -1146,6 +1192,7 @@ function resizeCanvas() {
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   createGrainOverlay();
   resizeRenderBuffer();
+  needsRedraw = true;
 }
 
 /* 等瀏覽器完成方向與可視區更新後再調整畫布尺寸 */
@@ -1185,8 +1232,10 @@ function resizeRenderBuffer() {
 
 /* 讀取環繞材質 UV 座標的單一 RGBA 像素 */
 function sampleTexture(texture, x, y) {
-  const px = ((Math.floor(x) % texture.width) + texture.width) % texture.width;
-  const py = ((Math.floor(y) % texture.height) + texture.height) % texture.height;
+  const rawX = Math.floor(x);
+  const rawY = Math.floor(y);
+  const px = texture.wrapX ? rawX & texture.wrapX : ((rawX % texture.width) + texture.width) % texture.width;
+  const py = texture.wrapY ? rawY & texture.wrapY : ((rawY % texture.height) + texture.height) % texture.height;
   return texture.pixels[py * texture.width + px];
 }
 
@@ -1212,25 +1261,24 @@ function buildFlashlightGrid() {
   const illuminate = (worldX, worldY, intensity) => {
     const gridX = Math.floor(worldX * resolution);
     const gridY = Math.floor(worldY * resolution);
-    for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
-      for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        const x = gridX + offsetX;
-        const y = gridY + offsetY;
-        if (x < 0 || y < 0 || x >= lightGridWidth || y >= lightGridHeight) continue;
-        const falloff = offsetX === 0 && offsetY === 0 ? 1 :
-          offsetX === 0 || offsetY === 0 ? 0.62 : 0.38;
-        const index = y * lightGridWidth + x;
-        lightGrid[index] = Math.max(lightGrid[index], intensity * falloff);
-      }
-    }
+    const stamp = (x, y, falloff) => {
+      if (x < 0 || y < 0 || x >= lightGridWidth || y >= lightGridHeight) return;
+      const index = y * lightGridWidth + x;
+      lightGrid[index] = Math.max(lightGrid[index], intensity * falloff);
+    };
+    stamp(gridX, gridY, 1);
+    stamp(gridX - 1, gridY, 0.62);
+    stamp(gridX + 1, gridY, 0.62);
+    stamp(gridX, gridY - 1, 0.62);
+    stamp(gridX, gridY + 1, 0.62);
   };
 
   for (let rayIndex = 0; rayIndex < rayCount; rayIndex += 1) {
     const fraction = rayIndex / Math.max(1, rayCount - 1);
     const angle = guard.yaw - halfAngle + fraction * beamAngle;
-    const ray = castRay(guard, angle, beamRange);
+    const ray = castRay(guard, angle, beamRange, lightRay);
     const endDistance = ray.hit ? ray.distance : beamRange;
-    for (let distance = 0.12; distance <= endDistance; distance += 0.17) {
+    for (let distance = 0.12; distance <= endDistance; distance += 0.28) {
       const falloff = Math.max(0, 1 - distance / beamRange);
       const intensity = falloff * falloff * 0.94;
       illuminate(guard.x + Math.cos(angle) * distance, guard.y + Math.sin(angle) * distance, intensity);
@@ -1261,49 +1309,58 @@ function sampleFlashlight(worldX, worldY) {
   return top * (1 - yBlend) + bottom * yBlend;
 }
 
+/* 地板與天花板改用最近光格，減少每個掃描區塊的插值成本 */
+function sampleFlashlightNearest(worldX, worldY) {
+  const resolution = GAME_CONFIG.lightGridResolution;
+  const gridX = Math.max(0, Math.min(lightGridWidth - 1, Math.floor(worldX * resolution)));
+  const gridY = Math.max(0, Math.min(lightGridHeight - 1, Math.floor(worldY * resolution)));
+  return lightGrid[gridY * lightGridWidth + gridX];
+}
+
 /* 一次計算表面照度，讓同一面牆的垂直像素共用 DDA 光照結果 */
-function calculateSurfaceLight(distance, worldX, worldY) {
-  const flashlight = sampleFlashlight(worldX, worldY);
+function calculateSurfaceLight(distance, worldX, worldY, preciseLight = true) {
+  const flashlight = preciseLight ? sampleFlashlight(worldX, worldY) : sampleFlashlightNearest(worldX, worldY);
   const fogIndex = Math.max(0, Math.min(fogLut.length - 1, Math.round(distance * 64)));
   const exitDistance = Math.abs(exitPosition.x - worldX) + Math.abs(exitPosition.y - worldY);
   const exitIndex = Math.max(0, Math.min(exitGlowLut.length - 1, Math.round(exitDistance * 64)));
   const playerDistanceApprox = Math.max(0, distance - 0.35);
-  const nearVision = (0.024 + fogLut[fogIndex] +
-    0.075 * Math.max(0, 1 - playerDistanceApprox / 1.4)) * frameAmbientScale;
+  const nearVision = (GAME_CONFIG.ambientLight + fogLut[fogIndex] +
+    GAME_CONFIG.nearVision * Math.max(0, 1 - playerDistanceApprox / GAME_CONFIG.nearVisionRange)) * frameAmbientScale;
   const exitGlow = exitGlowLut[exitIndex];
   const flash = frameFlashAmount;
   const previewBoost = running ? 1 : 1.35;
   const darkAfterFlash = darkAfterFlashTimer > 0 ? 0.42 : 1;
-  const baseLight = Math.min(1, (nearVision + exitGlow) * darkAfterFlash * previewBoost + flash * 0.95);
-  return {
-    baseLight,
-    warm: flashlight * 0.94 * previewBoost,
-    cold: flash * 0.82,
-    flash,
-    exitGlow,
-    signFlicker: frameSignFlicker
-  };
+  surfaceLight.baseLight = Math.min(1, (nearVision + exitGlow) * darkAfterFlash * previewBoost + flash * 0.95);
+  surfaceLight.warm = flashlight * 0.94 * previewBoost;
+  surfaceLight.cold = flash * 0.82;
+  surfaceLight.flash = flash;
+  surfaceLight.exitGlow = exitGlow;
+  surfaceLight.signFlicker = frameSignFlicker;
+  return surfaceLight;
 }
 
 /* 將材質色彩轉成極暗環境、直射暖光與回音冷光的最終像素 */
 function shadePixel(color, light, exitSign = false) {
-  const red = color & 255;
-  const green = (color >>> 8) & 255;
-  const blue = (color >>> 16) & 255;
   if (exitSign) {
     const signLight = Math.min(1, 0.3 * light.signFlicker +
       light.warm * 0.9 + light.flash * 0.85);
     return packColor(
-      Math.round(32 * signLight),
-      Math.round(220 * signLight),
-      Math.round(90 * signLight)
+      (32 * signLight + 0.5) | 0,
+      (220 * signLight + 0.5) | 0,
+      (90 * signLight + 0.5) | 0
     );
   }
 
+  const red = color & 255;
+  const green = (color >>> 8) & 255;
+  const blue = (color >>> 16) & 255;
+  const shadedRed = red * light.baseLight + light.warm * 140 + light.cold * 22;
+  const shadedGreen = green * light.baseLight + light.warm * 103 + light.cold * 35 + light.exitGlow * 160;
+  const shadedBlue = blue * light.baseLight + light.warm * 40 + light.cold * 52;
   return packColor(
-    Math.min(255, Math.round(red * light.baseLight + light.warm * 140 + light.cold * 22)),
-    Math.min(255, Math.round(green * light.baseLight + light.warm * 103 + light.cold * 35 + light.exitGlow * 160)),
-    Math.min(255, Math.round(blue * light.baseLight + light.warm * 40 + light.cold * 52))
+    shadedRed > 255 ? 255 : (shadedRed + 0.5) | 0,
+    shadedGreen > 255 ? 255 : (shadedGreen + 0.5) | 0,
+    shadedBlue > 255 ? 255 : (shadedBlue + 0.5) | 0
   );
 }
 
@@ -1342,7 +1399,8 @@ function drawFloorAndCeiling(horizon, focalLength) {
         const light = calculateSurfaceLight(
           distance + (surface === "ceiling" ? 1.4 : 0),
           worldX,
-          worldY
+          worldY,
+          false
         );
         const texture = surface === "floor" ? textures.floor : textures.ceiling;
         const color = shadePixel(
@@ -1392,7 +1450,7 @@ function drawRaycastScene() {
   for (let screenX = 0; screenX < width; screenX += RAY_STEP) {
     const cameraX = (2 * (screenX + RAY_STEP / 2)) / width - 1;
     const rayAngle = player.yaw + Math.atan(cameraX * Math.tan(player.fov / 2));
-    const ray = castRay(player, rayAngle, 32);
+    const ray = castRay(player, rayAngle, 32, renderRay);
     const perpendicularDistance = Math.max(0.08, ray.distance * Math.cos(rayAngle - player.yaw));
     for (let offset = 0; offset < RAY_STEP && screenX + offset < width; offset += 1) {
       zBuffer[screenX + offset] = perpendicularDistance;
@@ -1407,16 +1465,18 @@ function drawRaycastScene() {
     const poster = ray.tile === "#" ? posterFaceForRay(ray, rayAngle) : null;
     const firstY = Math.max(0, Math.floor(top));
     const lastY = Math.min(height - 1, Math.ceil(bottom));
+    const wallSpan = Math.max(1, bottom - top);
     for (let screenY = firstY; screenY <= lastY; screenY += 1) {
-      const textureV = (screenY + 0.5 - top) / Math.max(1, bottom - top);
+      const textureV = (screenY + 0.5 - top) / wallSpan;
       const textureY = Math.max(0, Math.min(
         texture.height - 1,
         Math.floor(textureV * texture.height)
       ));
       const exitSign = ray.tile === "E" && textureY >= 14 && textureY <= 58 &&
         textureX >= 58 && textureX <= 198;
+      const wallPixel = texture.pixels[textureY * texture.width + textureX];
       const posterPixel = poster ? samplePosterPixel(poster, ray.wallU, textureV, wallLight) : null;
-      const pixel = posterPixel ?? shadePixel(sampleTexture(texture, textureX, textureY), wallLight, exitSign);
+      const pixel = posterPixel ?? shadePixel(wallPixel, wallLight, exitSign);
       const row = screenY * width;
       for (let offset = 0; offset < RAY_STEP && screenX + offset < width; offset += 1) {
         framePixels[row + screenX + offset] = pixel;
@@ -1475,7 +1535,7 @@ function drawGuardSprite(horizon, focalLength) {
   const sprite = Object.hasOwn(guardSprites, frameName) ? guardSprites[frameName] : null;
   if (!sprite) return;
   const mirrored = view === "side" && facingDifference < 0;
-  const inFlashlight = canGuardSeePlayer(guard, player);
+  const inFlashlight = frameGuardSeesPlayer;
   const lightOnBody = sampleFlashlight(guard.x, guard.y);
   const flashBoost = coldFlashTimer > 0 ? (reducedScaresActive() ? 0.16 : 0.68) : 0;
   const previewVisibility = running ? 0 : 0.36;
@@ -1623,7 +1683,7 @@ function drawCornerPhantom() {
 
 /* 教官直視玩家時加入鎢絲黃光束與強烈的近距離眩光 */
 function drawFlashlightGlare(horizon) {
-  if (!canGuardSeePlayer(guard, player)) return;
+  if (!frameGuardSeesPlayer) return;
   const distance = Math.hypot(guard.x - player.x, guard.y - player.y);
   let relativeAngle = Math.atan2(guard.y - player.y, guard.x - player.x) - player.yaw;
   relativeAngle = Math.atan2(Math.sin(relativeAngle), Math.cos(relativeAngle));
@@ -1783,6 +1843,7 @@ function drawRearFaceOverlay() {
 /* 將射線畫面放大至實際螢幕並套用蹲姿微弱鏡頭晃動 */
 function renderFrame() {
   if (!renderContext || !textures.floor) return;
+  frameGuardSeesPlayer = canGuardSeePlayer(guard, player);
   drawRaycastScene();
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.imageSmoothingEnabled = true;
@@ -1858,10 +1919,22 @@ function renderFrame() {
     : guard.state === "ALERT"
     ? Math.min(1, 0.2 + guard.detection * 0.42)
     : guard.state === "SEARCH" ? 0.12 : 0;
-  dangerFx.classList.toggle("visible", alertAmount > 0);
-  dangerFx.classList.toggle("danger-low", alertAmount > 0 && alertAmount <= 0.35);
-  dangerFx.classList.toggle("danger-mid", alertAmount > 0.35 && alertAmount <= 0.7);
-  dangerFx.classList.toggle("danger-high", alertAmount > 0.7);
+  updateDangerFx(alertAmount);
+}
+
+/* 只在危險強度跨過門檻時更新覆蓋層，避免每幀重寫 class */
+function updateDangerFx(alertAmount) {
+  const dangerKey = alertAmount <= 0
+    ? "off"
+    : alertAmount <= 0.35
+      ? "low"
+      : alertAmount <= 0.7 ? "mid" : "high";
+  if (dangerKey === lastDangerKey) return;
+  lastDangerKey = dangerKey;
+  dangerFx.classList.toggle("visible", dangerKey !== "off");
+  dangerFx.classList.toggle("danger-low", dangerKey === "low");
+  dangerFx.classList.toggle("danger-mid", dangerKey === "mid");
+  dangerFx.classList.toggle("danger-high", dangerKey === "high");
 }
 
 /* 將搖桿觸控點換算成相對量，並限制到羅盤環的有效半徑 */
@@ -2050,23 +2123,59 @@ function tryExit() {
 function updateHUD() {
   const noise = Math.max(0, Math.min(1, player.noise));
   const bars = Math.ceil(noise * noiseBars.length);
-  noiseBars.forEach((bar, index) => {
-    bar.classList.toggle("active", index < bars);
-  });
-  noiseMeter.classList.toggle("active", noise > 0.035);
-  const staminaLevel = Math.max(0, Math.min(10, Math.round(player.stamina / player.maxStamina * 10)));
-  for (let level = 0; level <= 10; level += 1) {
-    staminaFill.classList.toggle(`level-${level}`, level === staminaLevel);
+  if (bars !== lastHudBars) {
+    noiseBars.forEach((bar, index) => {
+      bar.classList.toggle("active", index < bars);
+    });
+    lastHudBars = bars;
   }
-  staminaFill.classList.toggle("low", player.stamina < player.maxStamina * 0.28);
-  staminaMeter.classList.toggle("visible",
-    player.crouching || player.sprinting || player.stamina < player.maxStamina * 0.85);
-  crouchButton.setAttribute("aria-pressed", String(player.crouching));
-  crouchButton.classList.toggle("pressed", player.crouching);
+  const noiseActive = noise > 0.035;
+  if (noiseActive !== lastHudNoiseActive) {
+    noiseMeter.classList.toggle("active", noiseActive);
+    lastHudNoiseActive = noiseActive;
+  }
+  const staminaLevel = Math.max(0, Math.min(10, Math.round(player.stamina / player.maxStamina * 10)));
+  if (staminaLevel !== lastHudStaminaLevel) {
+    for (let level = 0; level <= 10; level += 1) {
+      staminaFill.classList.toggle(`level-${level}`, level === staminaLevel);
+    }
+    lastHudStaminaLevel = staminaLevel;
+  }
+  const staminaLow = player.stamina < player.maxStamina * 0.28;
+  if (staminaLow !== lastHudStaminaLow) {
+    staminaFill.classList.toggle("low", staminaLow);
+    lastHudStaminaLow = staminaLow;
+  }
+  const staminaVisible = player.crouching || player.sprinting || player.stamina < player.maxStamina * 0.85;
+  if (staminaVisible !== lastHudStaminaVisible) {
+    staminaMeter.classList.toggle("visible", staminaVisible);
+    lastHudStaminaVisible = staminaVisible;
+  }
+  if (player.crouching !== lastHudCrouching) {
+    crouchButton.setAttribute("aria-pressed", String(player.crouching));
+    crouchButton.classList.toggle("pressed", player.crouching);
+    lastHudCrouching = player.crouching;
+  }
   const clockSeconds = 17 * 60 + Math.floor(elapsed);
   const minutes = Math.floor(clockSeconds / 60);
   const seconds = clockSeconds % 60;
-  timecode.textContent = `00:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  const nextTimecode = `00:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  if (nextTimecode !== lastHudTimecode) {
+    timecode.textContent = nextTimecode;
+    lastHudTimecode = nextTimecode;
+  }
+}
+
+/* 重設 HUD 快取，讓下一幀依目前狀態重新寫入畫面 */
+function resetHudCache() {
+  lastHudBars = -1;
+  lastHudNoiseActive = null;
+  lastHudStaminaLevel = -1;
+  lastHudStaminaLow = null;
+  lastHudStaminaVisible = null;
+  lastHudCrouching = null;
+  lastHudTimecode = "";
+  lastDangerKey = "";
 }
 
 /* 以冷白閃光短暫照亮空走廊，再讓暗適應視野進一步收縮 */
@@ -2154,9 +2263,9 @@ function triggerCaughtSequence() {
 /* 讓長時間探索、轉角、噪音與近距離躲藏自然累積張力 */
 function updateTension(delta) {
   const guardDistance = Math.hypot(player.x - guard.x, player.y - guard.y);
-  const frontDistance = castRay(player, player.yaw, 3.8).distance;
-  const leftDistance = castRay(player, player.yaw - 0.52, 3.8).distance;
-  const rightDistance = castRay(player, player.yaw + 0.52, 3.8).distance;
+  const frontDistance = castRay(player, player.yaw, 3.8, tensionRay).distance;
+  const leftDistance = castRay(player, player.yaw - 0.52, 3.8, tensionRay).distance;
+  const rightDistance = castRay(player, player.yaw + 0.52, 3.8, tensionRay).distance;
   const cornerRisk = frontDistance < 2.55 &&
     Math.max(leftDistance, rightDistance) > frontDistance + 0.42;
   const nearMissRisk = player.hidden && guardDistance < 6.2;
@@ -2583,6 +2692,7 @@ function finishGame(escaped) {
     escapeSequenceTimer = GAME_CONFIG.escapeSequenceDuration;
     escapeFinished = false;
     escapeScreen.classList.remove("hidden");
+    needsRedraw = true;
     audio.playEscape();
     return;
   }
@@ -2590,6 +2700,7 @@ function finishGame(escaped) {
   escapeScreen.classList.add("hidden");
   skipCaughtButton.classList.add("hidden");
   audio.setActive(false).catch((error) => console.error("無法淡出結束音效：", error));
+  needsRedraw = true;
   showEndScreen(false);
 }
 
@@ -2677,6 +2788,7 @@ function completeEscapeSequence() {
   escapeScreen.classList.add("hidden");
   shell.classList.remove("cinematic");
   audio.setActive(false).catch((error) => console.error("無法淡出戶外音效：", error));
+  needsRedraw = true;
   showEndScreen(true);
 }
 
@@ -2759,6 +2871,8 @@ async function resetGameState() {
   southernBellPlayed = false;
   mapBellPlayed = false;
   paused = false;
+  needsRedraw = true;
+  resetHudCache();
   joystickInput = { x: 0, y: 0 };
   joystickPointer = null;
   lookPointer = null;
@@ -2878,7 +2992,7 @@ function bindKeyboardControls() {
     const editable = event.target instanceof HTMLElement &&
       (event.target.isContentEditable ||
         ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName));
-    if (key === "f" && !event.repeat && !editable && isFullscreenSupported()) {
+    if (key === "f" && !event.repeat && !editable) {
       event.preventDefault();
       toggleFullscreen();
       return;
@@ -2933,6 +3047,7 @@ function setPaused(value) {
   pauseScreen.classList.toggle("hidden", !paused);
   pauseButton.setAttribute("aria-pressed", String(paused));
   pauseButton.setAttribute("aria-label", paused ? "繼續遊戲" : "暫停遊戲");
+  needsRedraw = true;
   if (paused) {
     audio.cancelNarration();
     rearFace = null;
@@ -2954,18 +3069,69 @@ function setPaused(value) {
   }
 }
 
-/* 檢查標準與 WebKit 全螢幕 API，iPhone Safari 不顯示無效按鈕 */
+/* 檢查標準與 WebKit 全螢幕 API；iPhone Safari 目前無法對一般元素全螢幕 */
 function isFullscreenSupported() {
   const requestSupported = typeof shell.requestFullscreen === "function" ||
     typeof shell.webkitRequestFullscreen === "function";
-  return requestSupported &&
-    document.fullscreenEnabled !== false &&
-    document.webkitFullscreenEnabled !== false;
+  if (!requestSupported) return false;
+  if (document.fullscreenEnabled === false) return false;
+  if (typeof shell.requestFullscreen !== "function" && document.webkitFullscreenEnabled === false) {
+    return false;
+  }
+  return true;
 }
 
 /* 取得標準或 WebKit 全螢幕元素 */
 function getFullscreenElement() {
   return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+/* 主畫面捷徑或獨立顯示模式已避開瀏覽器工具列 */
+function isStandaloneDisplay() {
+  return window.navigator.standalone === true ||
+    window.matchMedia("(display-mode: fullscreen)").matches ||
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.matchMedia("(display-mode: minimal-ui)").matches;
+}
+
+function isCoarsePointer() {
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+}
+
+function isIosDevice() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+/* 讓遊戲外框貼齊目前可視區，瀏覽器列收合時畫面跟著放大 */
+function applyVisualViewportFrame() {
+  const root = document.documentElement;
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    root.style.removeProperty("--vv-top");
+    root.style.removeProperty("--vv-left");
+    root.style.removeProperty("--vv-width");
+    root.style.removeProperty("--vv-height");
+    return;
+  }
+  root.style.setProperty("--vv-top", `${Math.round(viewport.offsetTop)}px`);
+  root.style.setProperty("--vv-left", `${Math.round(viewport.offsetLeft)}px`);
+  root.style.setProperty("--vv-width", `${Math.round(viewport.width)}px`);
+  root.style.setProperty("--vv-height", `${Math.round(viewport.height)}px`);
+}
+
+function hidePlayFullscreenHint() {
+  window.clearTimeout(playFullscreenHintTimer);
+  playFullscreenHintTimer = 0;
+  playFullscreenHint.classList.add("hidden");
+}
+
+function showPlayFullscreenHint() {
+  if (isStandaloneDisplay() || isFullscreenSupported()) return;
+  playFullscreenHint.classList.remove("hidden");
+  window.clearTimeout(playFullscreenHintTimer);
+  playFullscreenHintTimer = window.setTimeout(hidePlayFullscreenHint, 7000);
 }
 
 /* 瀏覽器允許時嘗試鎖定橫向，拒絕時不影響遊戲 */
@@ -2977,46 +3143,103 @@ function lockLandscape() {
   } catch {}
 }
 
-/* 在使用者手勢期間同步請求全螢幕，並容錯處理裝置限制 */
-function tryEnterFullscreen() {
-  if (!isFullscreenSupported() || getFullscreenElement()) return;
-  const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
-  try {
-    Promise.resolve(request.call(shell)).then(() => {
-      lockLandscape();
-      scheduleResizeCanvas();
-    }).catch(() => {});
-  } catch {}
+/* iPhone 等無法真正全螢幕時，改以可視區鋪滿作為替代 */
+function enterImmersiveFallback() {
+  immersiveFallback = true;
+  document.documentElement.classList.add("immersive-play");
+  applyVisualViewportFrame();
+  lockLandscape();
+  showPlayFullscreenHint();
+  scheduleResizeCanvas();
 }
 
-/* 切換標準或 WebKit 全螢幕，退出時保留目前遊戲狀態 */
+function exitImmersiveFallback() {
+  immersiveFallback = false;
+  document.documentElement.classList.remove("immersive-play");
+  hidePlayFullscreenHint();
+  scheduleResizeCanvas();
+}
+
+function requestShellFullscreen() {
+  if (typeof shell.requestFullscreen === "function") {
+    return shell.requestFullscreen({ navigationUI: "hide" });
+  }
+  if (typeof shell.webkitRequestFullscreen === "function") {
+    return shell.webkitRequestFullscreen();
+  }
+  return null;
+}
+
+/* 在使用者手勢期間同步請求全螢幕，失敗或不支援時改走替代模式 */
+function tryEnterFullscreen() {
+  if (isStandaloneDisplay()) {
+    applyVisualViewportFrame();
+    lockLandscape();
+    scheduleResizeCanvas();
+    return;
+  }
+  if (getFullscreenElement() === shell) {
+    lockLandscape();
+    return;
+  }
+  if (isFullscreenSupported()) {
+    try {
+      Promise.resolve(requestShellFullscreen()).then(() => {
+        lockLandscape();
+        scheduleResizeCanvas();
+        syncFullscreenButton();
+      }).catch(() => {
+        if (isCoarsePointer()) enterImmersiveFallback();
+        syncFullscreenButton();
+      });
+      return;
+    } catch {
+      if (isCoarsePointer()) enterImmersiveFallback();
+      return;
+    }
+  }
+  if (isCoarsePointer()) enterImmersiveFallback();
+}
+
+/* 切換全螢幕或替代鋪滿模式，退出時保留目前遊戲狀態 */
 function toggleFullscreen() {
-  if (!isFullscreenSupported()) return;
   if (getFullscreenElement() === shell) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (!exit) return;
     try { Promise.resolve(exit.call(document)).catch(() => {}); } catch {}
     return;
   }
+  if (immersiveFallback) {
+    exitImmersiveFallback();
+    syncFullscreenButton();
+    return;
+  }
   tryEnterFullscreen();
+  syncFullscreenButton();
 }
 
-/* 讓 HUD 圖示與瀏覽器的實際全螢幕狀態保持一致 */
+function isImmersiveActive() {
+  return getFullscreenElement() === shell || immersiveFallback || isStandaloneDisplay();
+}
+
+/* 讓 HUD 圖示與實際全螢幕或替代鋪滿狀態保持一致 */
 function syncFullscreenButton() {
-  const supported = isFullscreenSupported();
-  fullscreenButton.classList.toggle("hidden", !supported);
-  const active = getFullscreenElement() === shell;
+  const canOffer = isFullscreenSupported() || isCoarsePointer();
+  fullscreenButton.classList.toggle("hidden", !canOffer);
+  const active = isImmersiveActive();
   fullscreenButton.setAttribute("aria-pressed", String(active));
   fullscreenButton.setAttribute("aria-label", active ? "退出全螢幕" : "進入全螢幕");
 }
 
-/* 僅在 iPhone 類觸控裝置缺少 Fullscreen API 時顯示加入主畫面提示 */
+/* 手機無法隱藏瀏覽器列時，提示改用加入主畫面 */
 function updatePlatformHints() {
-  const coarsePointer = typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches;
-  const iosDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  installHint.classList.toggle("hidden", !(coarsePointer && iosDevice && !isFullscreenSupported()));
+  const needsInstall = isCoarsePointer() && !isStandaloneDisplay() &&
+    (isIosDevice() || !isFullscreenSupported());
+  installHint.classList.toggle("hidden", !needsInstall);
+  if (!needsInstall) return;
+  installHint.textContent = isIosDevice()
+    ? "iPhone 無法由網頁隱藏 Safari 工具列。點分享 → 加入主畫面，即可全螢幕遊玩。"
+    : "此瀏覽器無法全螢幕。可將遊戲加入主畫面，以獨立視窗遊玩。";
 }
 
 /* 切換主音量，靜音狀態僅改變增益不停止遊戲模擬 */
@@ -3028,7 +3251,22 @@ function toggleMute() {
   muteButton.setAttribute("aria-label", muted ? "開啟聲音" : "靜音");
 }
 
-/* 每影格推進遊戲並持續繪製標題畫面後方的走廊 */
+/* 固定標題預覽鏡頭，讓開場畫面只在需要時重繪走廊 */
+function prepareTitlePreview() {
+  player.x = GAME_CONFIG.guardStart.x - 7.5;
+  player.y = GAME_CONFIG.guardStart.y;
+  player.yaw = -0.25;
+  player.targetYaw = 0;
+  player.moving = false;
+  guard.yaw = Math.PI;
+  guard.targetYaw = guard.yaw;
+  coldFlashTimer = 0;
+  darkAfterFlashTimer = 0;
+  flashlightDirty = true;
+  needsRedraw = true;
+}
+
+/* 每影格推進遊戲；暫停、標題與結算畫面只在畫面失效時重繪 */
 function gameLoop(timestamp) {
   if (document.hidden) {
     lastFrame = 0;
@@ -3038,10 +3276,12 @@ function gameLoop(timestamp) {
   const delta = lastFrame ? Math.max(0, Math.min((timestamp - lastFrame) / 1000, 0.05)) : 0;
   lastFrame = timestamp;
   visualTime += delta;
-  if ((running && !paused) || (escapeSequenceTimer >= 0 && !paused)) elapsed += delta;
+  const escapePlaying = escapeSequenceTimer >= 0 && !paused;
+  const idleScreen = paused || (!running && !escapePlaying);
+  if ((running && !paused) || escapePlaying) elapsed += delta;
   if (running && !paused) updateScareEffects(delta);
   if (running && !paused && hitStopTimer <= 0) updateGame(delta);
-  if (escapeSequenceTimer >= 0 && !paused) {
+  if (escapePlaying) {
     escapeSequenceTimer = Math.max(0, escapeSequenceTimer - delta);
     const progress = 1 - escapeSequenceTimer / GAME_CONFIG.escapeSequenceDuration;
     escapeCaption.textContent = progress < 0.16
@@ -3053,17 +3293,13 @@ function gameLoop(timestamp) {
           : "身後的鐵門沉重闔上。";
     if (escapeSequenceTimer <= 0) completeEscapeSequence();
   }
-  if (!running && !startScreen.classList.contains("hidden")) {
-    coldFlashTimer = Math.max(0, coldFlashTimer - delta);
-    darkAfterFlashTimer = Math.max(0, darkAfterFlashTimer - delta);
-    coldFlashCooldown -= delta;
-    if (coldFlashCooldown <= 0) triggerColdFlash();
-    player.x = GAME_CONFIG.guardStart.x - 7.5;
-    player.y = GAME_CONFIG.guardStart.y;
-    player.yaw = -0.25;
-    player.targetYaw = 0;
-    guard.yaw = Math.PI + Math.sin(visualTime * 0.34) * 0.66;
-    guard.targetYaw = guard.yaw;
+  if (idleScreen) {
+    if (needsRedraw) {
+      renderFrame();
+      needsRedraw = false;
+    }
+    requestAnimationFrame(gameLoop);
+    return;
   }
   if (delta > 0) {
     averageFrameTime += (delta - averageFrameTime) * 0.06;
@@ -3097,12 +3333,18 @@ function initialize() {
   createPosterTextures();
   guardSprites = createGuardSprites();
   rearFaceSprites = createRearFaceSprites();
+  prepareTitlePreview();
   bindTouchControls();
   bindKeyboardControls();
   updateOpeningRecord();
-  window.addEventListener("resize", scheduleResizeCanvas);
-  window.addEventListener("orientationchange", scheduleResizeCanvas);
-  window.visualViewport?.addEventListener("resize", scheduleResizeCanvas);
+  const syncViewportFrame = () => {
+    if (immersiveFallback || isStandaloneDisplay()) applyVisualViewportFrame();
+    scheduleResizeCanvas();
+  };
+  window.addEventListener("resize", syncViewportFrame);
+  window.addEventListener("orientationchange", syncViewportFrame);
+  window.visualViewport?.addEventListener("resize", syncViewportFrame);
+  window.visualViewport?.addEventListener("scroll", syncViewportFrame);
   document.addEventListener("fullscreenchange", () => {
     syncFullscreenButton();
     window.requestAnimationFrame(resizeCanvas);
@@ -3111,6 +3353,10 @@ function initialize() {
     syncFullscreenButton();
     window.requestAnimationFrame(resizeCanvas);
   });
+  if (isStandaloneDisplay()) {
+    document.documentElement.classList.add("immersive-play");
+    applyVisualViewportFrame();
+  }
   syncFullscreenButton();
   updatePlatformHints();
   window.addEventListener("orientationchange", updatePlatformHints);
@@ -3183,6 +3429,7 @@ function initialize() {
     startButton.disabled = true;
     try {
       tryEnterFullscreen();
+      syncFullscreenButton();
       await audio.start();
       audio.playUiClick();
       await resetGame();

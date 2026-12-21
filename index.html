@@ -6,6 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="夜巡">
   <meta name="theme-color" content="#040504">
   <meta name="description" content="夜巡：最後一堂自習，走進深夜教學大樓，在手電筒與腳步聲之間找出後門。">
   <title>夜巡：最後一堂自習</title>
@@ -53,6 +55,7 @@
     </header>
 
     <p id="whisper" class="whisper" aria-live="polite"></p>
+    <p id="play-fullscreen-hint" class="play-fullscreen-hint hidden" role="status">此瀏覽器無法隱藏工具列。點分享 → 加入主畫面，即可全螢幕遊玩。</p>
 
     <div id="reticle" class="reticle" aria-hidden="true">
       <i></i><i></i><i></i><i></i>
@@ -103,7 +106,7 @@
           </label>
         </div>
         <p class="opening-controls">左側移動・右側轉向・長按蹲下屏息・搖桿推滿衝刺・桌面 F 全螢幕 / P 暫停</p>
-        <p id="install-hint" class="install-hint hidden">iPhone 可點分享 → 加入主畫面全螢幕遊玩</p>
+        <p id="install-hint" class="install-hint hidden">手機可點分享 → 加入主畫面，以全螢幕遊玩</p>
       </div>
     </section>
 

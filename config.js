@@ -254,5 +254,10 @@ export const GAME_CONFIG = Object.freeze({
   rearFaceHoldMax: 0.42,
   rearFaceBlackoutDuration: 0.06,
   hidingWhisperChance: 0.055,
-  schoolBellCooldown: 45
+  schoolBellCooldown: 45,
+  ambientLight: 0.12,
+  fogStrength: 0.3,
+  fogFalloff: 0.92,
+  nearVision: 0.18,
+  nearVisionRange: 3.2
 });

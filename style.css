@@ -19,6 +19,10 @@
   --warning: #c9382d;
   --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
   --serif: "Noto Serif TC", "PMingLiU", Georgia, serif;
+  --vv-top: 0px;
+  --vv-left: 0px;
+  --vv-width: 100%;
+  --vv-height: 100dvh;
 }
 
 * {
@@ -60,6 +64,21 @@ button {
   background: var(--ink);
 }
 
+html.immersive-play,
+html.immersive-play body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html.immersive-play .game-shell {
+  position: fixed;
+  top: var(--vv-top);
+  left: var(--vv-left);
+  width: var(--vv-width);
+  height: var(--vv-height);
+}
+
 #game-canvas {
   position: absolute;
   inset: 0;
@@ -89,7 +108,7 @@ button {
 }
 
 .fx-vignette {
-  background: radial-gradient(ellipse at 50% 48%, transparent 13%, #020302d9 62%, #000 118%);
+  background: radial-gradient(ellipse at 50% 48%, transparent 36%, #02030273 86%, #000 140%);
 }
 
 .fx-scanlines {
@@ -1124,6 +1143,28 @@ button {
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.play-fullscreen-hint {
+  position: absolute;
+  z-index: 6;
+  top: max(46px, calc(env(safe-area-inset-top) + 38px));
+  right: max(16px, env(safe-area-inset-right));
+  left: max(16px, env(safe-area-inset-left));
+  margin: 0;
+  padding: 8px 10px;
+  color: #d5d9cf;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+  background: #040504d9;
+  border: 1px solid #6e746a55;
+  pointer-events: none;
+}
+
+.play-fullscreen-hint.hidden {
+  display: none;
 }
 
 .joystick-base.sprinting {
