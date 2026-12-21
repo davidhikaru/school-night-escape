@@ -973,6 +973,66 @@ export class AudioEngine {
     this.playFilteredNoise(this.playerSource, 6400, 0.028 * scale, 0.24, "highpass", 0.68);
   }
 
+  /* 以貼臉尖叫、失諧嘶吼與胸口重擊做真正的突襲音 */
+  playJumpscare() {
+    if (!this.context || this.context.state !== "running" || this.muted) return;
+    this.duckAmbience(0.04, true);
+    const scale = this.reducedScares ? 0.32 : 1;
+    const now = this.context.currentTime;
+    this.playFilteredNoise(this.playerSource, 6200, 0.2 * scale, 0.05, "highpass");
+    this.playImpact(this.playerSource, 1480, 0.16 * scale, 0.045, 0, "square");
+    this.playImpact(this.playerSource, 62, 0.55 * scale, 0.55, 0.02, "triangle");
+
+    for (const [frequency, endFrequency, center, level] of [
+      [740, 420, 1180, 0.09],
+      [980, 510, 1680, 0.07],
+      [1320, 640, 2300, 0.045]
+    ]) {
+      if (this.reducedScares && center > 1800) continue;
+      const tone = this.context.createOscillator();
+      const filter = this.context.createBiquadFilter();
+      const gain = this.context.createGain();
+      tone.type = "sawtooth";
+      tone.frequency.setValueAtTime(frequency, now);
+      tone.frequency.exponentialRampToValueAtTime(endFrequency, now + 0.55);
+      filter.type = "bandpass";
+      filter.frequency.value = center;
+      filter.Q.value = 6.4;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level * scale, now + 0.018);
+      gain.gain.setValueAtTime(level * scale * 0.8, now + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+      tone.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.playerSource.input);
+      gain.connect(this.reverbBus);
+      tone.start(now);
+      tone.stop(now + 0.72);
+      tone.onended = () => {
+        tone.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      };
+    }
+
+    const shriek = this.context.createOscillator();
+    const shriekGain = this.context.createGain();
+    shriek.type = "square";
+    shriek.frequency.setValueAtTime(this.reducedScares ? 980 : 1680, now + 0.01);
+    shriek.frequency.exponentialRampToValueAtTime(240, now + 0.48);
+    shriekGain.gain.setValueAtTime(0.0001, now + 0.01);
+    shriekGain.gain.linearRampToValueAtTime(0.045 * scale, now + 0.03);
+    shriekGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    shriek.connect(shriekGain);
+    shriekGain.connect(this.playerSource.input);
+    shriek.start(now + 0.01);
+    shriek.stop(now + 0.52);
+    shriek.onended = () => {
+      shriek.disconnect();
+      shriekGain.disconnect();
+    };
+  }
+
   /* 播放被捕低頻撞擊、衰減耳鳴與最後的無線電載波斷訊 */
   playCaught(delay = 0.15) {
     if (!this.context || this.context.state !== "running") return;

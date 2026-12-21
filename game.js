@@ -197,6 +197,9 @@ let rearFaceCooldown = randomBetween(GAME_CONFIG.rearFaceInitialCooldownMin, GAM
 let rearFaceArmed = false;
 let rearFaceArmTimer = 0;
 let rearFace = null;
+let jumpscare = null;
+let jumpscareCooldown = 14;
+let doorwayScareArmed = false;
 const queuedStory = [];
 let schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
 let exitDoorHintCooldown = 9;
@@ -1063,7 +1066,7 @@ function createGuardSprites() {
   };
 }
 
-/* 以漸層、柔邊陰影與細微顆粒合成兩種非血腥近距離臉孔 */
+/* 合成近距離驚嚇用的蒼白臉孔，保留空洞眼窩與張開的嘴 */
 function createRearFaceSprites() {
   const createFace = (instructor) => {
     const canvas = document.createElement("canvas");
@@ -1073,10 +1076,10 @@ function createRearFaceSprites() {
     drawing.translate(192, 192);
     drawing.rotate(instructor ? -0.025 : 0.075);
     const halo = drawing.createRadialGradient(-34, -72, 15, 0, 0, 230);
-    halo.addColorStop(0, "#b8beb6");
-    halo.addColorStop(0.28, "#697067");
-    halo.addColorStop(0.68, "#252b25");
-    halo.addColorStop(1, "#0d110e");
+    halo.addColorStop(0, "#d5d8d0");
+    halo.addColorStop(0.28, "#8b9188");
+    halo.addColorStop(0.68, "#2a302b");
+    halo.addColorStop(1, "#070907");
     drawing.fillStyle = halo;
     drawing.beginPath();
     drawing.moveTo(-137, -130);
@@ -1124,19 +1127,23 @@ function createRearFaceSprites() {
       drawing.fill();
     }
 
-    for (const [x, y, scale] of [[-60, -26, 1], [51, -18, 0.76]]) {
-      const socket = drawing.createRadialGradient(x, y, 2, x, y, 58);
-      socket.addColorStop(0, "#050706");
-      socket.addColorStop(0.62, "#121713");
+    for (const [x, y, scale] of [[-62, -28, 1], [54, -20, 0.86]]) {
+      const socket = drawing.createRadialGradient(x, y, 2, x, y, 64);
+      socket.addColorStop(0, "#000000");
+      socket.addColorStop(0.55, "#070908");
       socket.addColorStop(1, "rgba(9,12,10,0)");
       drawing.fillStyle = socket;
       drawing.beginPath();
-      drawing.ellipse(x, y, 58, 38, x < 0 ? -0.08 : 0.1, 0, Math.PI * 2);
+      drawing.ellipse(x, y, 64, 46, x < 0 ? -0.08 : 0.1, 0, Math.PI * 2);
       drawing.fill();
-      drawing.fillStyle = instructor ? "rgba(220,232,226,.7)" : "rgba(220,232,226,.82)";
-      drawing.globalAlpha = 0.64;
+      drawing.fillStyle = "#e8efe8";
+      drawing.globalAlpha = 0.9;
       drawing.beginPath();
-      drawing.ellipse(x + (x < 0 ? 8 : -7), y + 3, 2.4 * scale, 1.8 * scale, 0, 0, Math.PI * 2);
+      drawing.ellipse(x + (x < 0 ? 6 : -5), y + 2, 5.2 * scale, 6.4 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "#050706";
+      drawing.beginPath();
+      drawing.ellipse(x + (x < 0 ? 7 : -4), y + 3, 2.1 * scale, 2.8 * scale, 0, 0, Math.PI * 2);
       drawing.fill();
       drawing.globalAlpha = 1;
     }
@@ -1154,11 +1161,19 @@ function createRearFaceSprites() {
     drawing.closePath();
     drawing.fill();
 
-    drawing.strokeStyle = "rgba(5,7,6,.86)";
-    drawing.lineWidth = 8;
+    drawing.fillStyle = "#050706";
     drawing.beginPath();
-    drawing.moveTo(-43, 111);
-    drawing.quadraticCurveTo(1, 94, 50, 113);
+    drawing.ellipse(2, 118, 46, 34, 0.04, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.fillStyle = "rgba(48,18,18,.72)";
+    drawing.beginPath();
+    drawing.ellipse(2, 128, 28, 16, 0.04, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.strokeStyle = "rgba(210,216,207,.22)";
+    drawing.lineWidth = 3;
+    drawing.beginPath();
+    drawing.moveTo(-38, 96);
+    drawing.quadraticCurveTo(2, 88, 42, 98);
     drawing.stroke();
     drawing.strokeStyle = "rgba(186,196,184,.16)";
     drawing.lineWidth = 2;
@@ -1846,6 +1861,51 @@ function drawRearFaceOverlay() {
   context.restore();
 }
 
+/* 以貼臉放大、閃白與黑畫面收束一次真正的突襲 */
+function drawJumpscareOverlay() {
+  const scare = jumpscare || (caughtSequenceTimer >= 0
+    ? { kind: "instructor", elapsed: 1 - caughtSequenceTimer / GAME_CONFIG.caughtSequenceDuration, duration: 1, caught: true }
+    : null);
+  if (!scare || !Object.hasOwn(rearFaceSprites, scare.kind)) return;
+  const reduced = reducedScaresActive();
+  const progress = scare.caught
+    ? Math.min(1, scare.elapsed / 0.28)
+    : Math.min(1, scare.elapsed / 0.12);
+  const fade = scare.caught
+    ? Math.max(0, 1 - Math.max(0, scare.elapsed - 0.55) / 0.35)
+    : scare.elapsed > scare.duration - 0.16
+      ? Math.max(0, (scare.duration - scare.elapsed) / 0.16)
+      : 1;
+  if (fade <= 0) return;
+  const sprite = rearFaceSprites[scare.kind];
+  const slam = 0.42 + progress * (reduced ? 0.38 : 0.78);
+  const faceWidth = Math.min(viewportWidth, viewportHeight) * slam * (reduced ? 0.92 : 1.18);
+  const faceHeight = faceWidth * 1.08;
+  const jitter = reduced ? 0 : Math.sin(visualTime * 170) * (4 + progress * 7);
+  const centerX = viewportWidth * 0.5 + jitter;
+  const top = viewportHeight * (reduced ? 0.16 : 0.02) - progress * viewportHeight * 0.04;
+  context.save();
+  if (!reduced && progress > 0.35 && scare.elapsed < 0.22) {
+    context.fillStyle = `rgba(255,244,230,${0.55 * fade})`;
+    context.fillRect(0, 0, viewportWidth, viewportHeight);
+  }
+  context.globalAlpha = (reduced ? 0.72 : 1) * fade;
+  context.drawImage(sprite, centerX - faceWidth / 2, top, faceWidth, faceHeight);
+  if (!reduced) {
+    context.globalCompositeOperation = "screen";
+    context.globalAlpha = 0.16 * fade;
+    context.drawImage(sprite, centerX - faceWidth / 2 - 6, top, faceWidth, faceHeight);
+    context.drawImage(sprite, centerX - faceWidth / 2 + 6, top, faceWidth, faceHeight);
+    context.globalCompositeOperation = "source-over";
+  }
+  if (!scare.caught && scare.elapsed > scare.duration - 0.1) {
+    context.globalAlpha = reduced ? 0.45 : 0.94;
+    context.fillStyle = "#000";
+    context.fillRect(0, 0, viewportWidth, viewportHeight);
+  }
+  context.restore();
+}
+
 /* 將射線畫面放大至實際螢幕並套用蹲姿微弱鏡頭晃動 */
 function renderFrame() {
   if (!renderContext || !textures.floor) return;
@@ -1866,10 +1926,12 @@ function renderFrame() {
     : 0;
   const shakeScale = reducedScaresActive() ? 0.22 : 1;
   const shake = caughtSequenceTimer >= 0
-    ? (1 - caughtProgress) * 10 * shakeScale
-    : spotShakeTimer > 0
-      ? (spotShakeTimer / 0.3) * 7 * shakeScale
-      : 0;
+    ? (1 - caughtProgress) * 16 * shakeScale
+    : jumpscare
+      ? 14 * shakeScale
+      : spotShakeTimer > 0
+        ? (spotShakeTimer / 0.3) * 11 * shakeScale
+        : 0;
   const unsettled = player.hidden || tension > 0.82;
   const breath = unsettled
     ? (Math.sin(visualTime * 2.3) + Math.sin(visualTime * 3.7 + 1.4) * 0.58) * 0.34
@@ -1920,6 +1982,7 @@ function renderFrame() {
   }
 
   drawRearFaceOverlay();
+  drawJumpscareOverlay();
   const alertAmount = guard.state === "NEAR_MISS"
     ? 0.22 + Math.sin(visualTime * 1.9) * 0.04
     : guard.state === "ALERT"
@@ -2227,27 +2290,84 @@ function triggerCornerPhantom() {
   phantomLookTimer = 0;
 }
 
-/* 玩家盯住或靠近暗影時，以一閃一聲收掉錯覺 */
+/* 玩家盯住或靠近暗影時，以一閃一聲收掉錯覺，有時直接撲到臉上 */
 function dismissCornerPhantom() {
   if (!phantom) return;
+  const shouldLunge = !reducedScaresActive() &&
+    jumpscareCooldown <= 0 &&
+    Math.random() < GAME_CONFIG.jumpscarePhantomChance;
   coldFlashTimer = reducedScaresActive() ? 0.035 : 0.055;
   darkAfterFlashTimer = 0.2;
   audio.playPhantomVanish(phantom);
   phantom = null;
   phantomTimer = 0;
   phantomLookTimer = 0;
+  if (shouldLunge) triggerJumpscare(Math.random() < 0.5 ? "student" : "instructor");
 }
 
 /* 只有轉角近距離正面撞見時才觸發真正的手電筒突襲 */
 function triggerSpotScare() {
   const reduced = reducedScaresActive();
   spotScareCooldown = GAME_CONFIG.spotJumpscareCooldown;
-  spotFlashTimer = reduced ? 0.12 : 0.22;
-  spotShakeTimer = reduced ? 0.08 : 0.3;
-  hitStopTimer = reduced ? 0.025 : 0.065;
+  spotFlashTimer = reduced ? 0.12 : 0.28;
+  spotShakeTimer = reduced ? 0.08 : 0.42;
+  hitStopTimer = reduced ? 0.025 : 0.08;
   audio.duckAmbience(reduced ? 0.14 : 0.2, !reduced);
   audio.playSpotScare(reduced ? 0.14 : 0.2);
-  if (!reduced) safeVibrate(45);
+  if (!reduced) {
+    safeVibrate([30, 20, 70]);
+    triggerJumpscare("instructor");
+  }
+}
+
+/* 在冷卻結束後把臉孔甩到鏡頭前，降低驚嚇選項時改走較輕的舊效果 */
+function triggerJumpscare(kind = "instructor") {
+  if (!running || paused || jumpscare || caughtSequenceTimer >= 0 || escapeSequenceTimer >= 0) return;
+  const reduced = reducedScaresActive();
+  jumpscare = {
+    kind: kind === "student" ? "student" : "instructor",
+    elapsed: 0,
+    duration: reduced ? 0.42 : GAME_CONFIG.jumpscareDuration
+  };
+  jumpscareCooldown = randomBetween(
+    GAME_CONFIG.jumpscareCooldownMin,
+    GAME_CONFIG.jumpscareCooldownMax
+  );
+  hitStopTimer = Math.max(hitStopTimer, reduced ? 0.02 : 0.09);
+  spotShakeTimer = Math.max(spotShakeTimer, reduced ? 0.08 : 0.5);
+  spotFlashTimer = Math.max(spotFlashTimer, reduced ? 0.08 : 0.2);
+  audio.playJumpscare();
+  if (!reduced) safeVibrate([40, 24, 90, 30, 70]);
+}
+
+/* 靠近教室門且張力夠高時，門縫裡可能突然探出一張臉 */
+function tryDoorwayJumpscare() {
+  const doorway = doorPositions.find((door) => {
+    const dx = door.x - player.x;
+    const dy = door.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 1.15 || distance > 2.8) return false;
+    const angle = Math.atan2(dy, dx) - player.yaw;
+    const facing = Math.atan2(Math.sin(angle), Math.cos(angle));
+    return Math.abs(facing) < 0.42 && hasLineOfSight(player, door);
+  });
+  if (!doorway) {
+    doorwayScareArmed = false;
+    return;
+  }
+  if (doorwayScareArmed) return;
+  doorwayScareArmed = true;
+  if (jumpscare || jumpscareCooldown > 0 || tension < 0.38 || elapsed < 9) return;
+  if (tensionQuietTimer > 0 || tensionQuietWaiting) return;
+  if (Math.random() > GAME_CONFIG.jumpscareDoorChance) return;
+  triggerJumpscare(Math.random() < 0.55 ? "student" : "instructor");
+}
+
+function updateJumpscare(delta) {
+  jumpscareCooldown = Math.max(0, jumpscareCooldown - delta);
+  if (!jumpscare) return;
+  jumpscare.elapsed += delta;
+  if (jumpscare.elapsed >= jumpscare.duration) jumpscare = null;
 }
 
 /* 被抓時暫緩結局畫面，讓鏡頭、教官剪影與音效完成收束 */
@@ -2259,6 +2379,7 @@ function triggerCaughtSequence() {
   hitStopTimer = reduced ? 0.025 : 0.065;
   audio.duckAmbience(0.15);
   audio.playCaught();
+  audio.playJumpscare();
   showWhisper("找到了……點名完畢。", GAME_CONFIG.caughtSequenceDuration);
   whisper.classList.add("narrator");
   audio.playWalkieTalkieBurst("story");
@@ -2430,21 +2551,7 @@ function updateRearFace(delta) {
 
   rearFaceArmed = false;
   rearFaceCooldown = randomBetween(GAME_CONFIG.rearFaceCooldownMin, GAME_CONFIG.rearFaceCooldownMax);
-  const swingDuration = GAME_CONFIG.rearFaceSwingDuration;
-  rearFace = {
-    kind: Math.random() < 0.5 ? "student" : "instructor",
-    anchorYaw: player.yaw + turnSign * 0.15,
-    turnSign,
-    elapsed: 0,
-    swingDuration,
-    holdDuration: 0,
-    flashElapsed: 0,
-    phase: "swing"
-  };
-  hitStopTimer = Math.max(hitStopTimer, reducedScaresActive() ? 0.015 : 0.035);
-  spotShakeTimer = Math.max(spotShakeTimer, reducedScaresActive() ? 0.035 : 0.09);
-  audio.playRearFaceScare();
-  if (!reducedScaresActive()) safeVibrate(24);
+  triggerJumpscare(Math.random() < 0.5 ? "student" : "instructor");
 }
 
 /* 在主迴圈統一調度張力、錯覺與低頻率環境事件 */
@@ -2452,6 +2559,8 @@ function updateScareEffects(delta) {
   if (!running || paused || escapeSequenceTimer >= 0 || caughtSequenceTimer >= 0) return;
   updateTension(delta);
   updateRearFace(delta);
+  updateJumpscare(delta);
+  tryDoorwayJumpscare();
   schoolBellCooldown = Math.max(0, schoolBellCooldown - delta);
   if (schoolBellCooldown <= 0 && !tensionQuietTimer && !tensionQuietWaiting) {
     audio.playSchoolBell("single");
@@ -3025,6 +3134,12 @@ async function resetGameState() {
   rearFaceArmed = false;
   rearFaceArmTimer = 0;
   rearFace = null;
+  jumpscare = null;
+  doorwayScareArmed = false;
+  jumpscareCooldown = randomBetween(
+    GAME_CONFIG.jumpscareFirstMin,
+    GAME_CONFIG.jumpscareFirstMax
+  );
   queuedStory.length = 0;
   schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
   exitDoorHintCooldown = 8 + Math.random() * 4;
@@ -3220,6 +3335,7 @@ function setPaused(value) {
     audio.cancelNarration();
     rearFace = null;
     rearFaceArmed = false;
+    jumpscare = null;
     keys.clear();
     joystickInput = { x: 0, y: 0 };
     joystickPointer = null;
