@@ -1,5 +1,8 @@
 /* 第一人稱玩家、教官狀態機、碰撞與共用 DDA 視線 */
-import { GAME_CONFIG, HIDE_TILES, MAP_COLUMNS, MAP_ROWS, TILE_MAP } from "./config.js";
+import { EXIT_TILE, GAME_CONFIG, HIDE_TILES, MAP_COLUMNS, MAP_ROWS, TILE_MAP } from "./config.js";
+
+const EXIT_POSITION = Object.freeze({ x: EXIT_TILE.x + 0.5, y: EXIT_TILE.y + 0.5 });
+const EXIT_APPROACH = Object.freeze({ x: EXIT_TILE.x + 0.5, y: EXIT_TILE.y - 0.5 });
 
 const MAP_SIZE = MAP_COLUMNS * MAP_ROWS;
 const PATH_CACHE_LIMIT = 512;
@@ -329,10 +332,26 @@ export function canGuardSeePlayer(guard, player) {
   return hasLineOfSight(guard, player);
 }
 
+/* 玩家已貼近後門時視為抵達出口，避免被堵在門前卻無法離開 */
+function playerReachedExit(player) {
+  return Math.hypot(player.x - EXIT_POSITION.x, player.y - EXIT_POSITION.y) <= GAME_CONFIG.exitRadius;
+}
+
+/* 把追逐或搜查目標從後門門口拉開，避免教官站死唯一出口 */
+function keepClearOfExit(target) {
+  const distance = Math.hypot(target.x - EXIT_APPROACH.x, target.y - EXIT_APPROACH.y);
+  if (distance >= GAME_CONFIG.exitGuardClearance) return target;
+  return {
+    x: target.x,
+    y: Math.min(target.y, EXIT_APPROACH.y - GAME_CONFIG.exitGuardClearance)
+  };
+}
+
 /* 設定路徑並處理起點與目標位於同一磁磚的短距離情況 */
 function setGuardPath(guard, target) {
-  const path = findPath(guard, target);
-  if (!path.length && Math.hypot(target.x - guard.x, target.y - guard.y) > 0.08) return false;
+  const clearTarget = keepClearOfExit(target);
+  const path = findPath(guard, clearTarget);
+  if (!path.length && Math.hypot(clearTarget.x - guard.x, clearTarget.y - guard.y) > 0.08) return false;
   guard.path = path;
   guard.pathIndex = 0;
   return true;
@@ -438,7 +457,14 @@ function followGuardPath(guard, delta, speed) {
 /* 推進四階段 AI，近距離直射時蹲下也會逐漸被發現 */
 export function updateGuard(guard, player, delta) {
   if (guard.state === "CAUGHT") return;
+  if (playerReachedExit(player)) return;
   guard.searchCall = false;
+  const exitDistance = Math.hypot(guard.x - EXIT_APPROACH.x, guard.y - EXIT_APPROACH.y);
+  if (exitDistance < GAME_CONFIG.exitGuardClearance &&
+      guard.state !== "ALERT" &&
+      !canGuardSeePlayer(guard, player)) {
+    returnToNearestPatrol(guard);
+  }
   guard.nearMissCooldown = Math.max(0, guard.nearMissCooldown - delta);
   const distance = Math.hypot(player.x - guard.x, player.y - guard.y);
   const visible = canGuardSeePlayer(guard, player);
@@ -503,7 +529,7 @@ export function updateGuard(guard, player, delta) {
     const coverScale = player.hidden ? 0.56 : 1;
     guard.detection += delta * proximity * crouchScale * coverScale * (1 + level * 0.1);
     steerToward(guard, player.x, player.y, delta);
-    if (guard.detection >= GAME_CONFIG.detectionCaughtThreshold) {
+    if (guard.detection >= GAME_CONFIG.detectionCaughtThreshold && !playerReachedExit(player)) {
       guard.state = "CAUGHT";
       guard.moving = false;
       return;

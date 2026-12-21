@@ -647,7 +647,7 @@ function samplePosterPixel(poster, wallU, wallV, light) {
   return shadePixel(sampleTexture(texture, x, y), light);
 }
 
-/* 以黃色圓肚、無耳圓頭與綠眼製作奶龍教官影格，名稱仍維持教官 */
+/* 依桌面參考圖繪製梨形黃身、奶油肚、綠眼與深色手脚的奶龍教官 */
 function createGuardFrame(view, step, moving) {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -656,175 +656,196 @@ function createGuardFrame(view, step, moving) {
   const back = view === "back";
   const side = view === "side";
   const swing = moving ? (step ? 1 : -1) : 0;
-  const bounce = moving ? (step ? -7 : 5) : 0;
-  const bellyJiggle = moving ? swing * 6 : 0;
-  const bodyX = side ? 136 : 128;
-  const headX = side ? 148 : 128;
-  const headY = 148 + bounce;
-  const bodyY = 292 + bounce;
+  const bounce = moving ? (step ? -6 : 4) : 0;
+  const bellyJiggle = moving ? swing * 5 : 0;
+  const bodyX = side ? 132 : 128;
 
   drawing.fillStyle = "rgba(0,0,0,.28)";
   drawing.beginPath();
-  drawing.ellipse(bodyX, 492, side ? 62 : 78, 14, 0, 0, Math.PI * 2);
+  drawing.ellipse(bodyX, 492, side ? 70 : 84, 13, 0, 0, Math.PI * 2);
   drawing.fill();
 
-  const skin = drawing.createRadialGradient(bodyX - 28, bodyY - 70, 18, bodyX, bodyY, 150);
-  skin.addColorStop(0, "#f3d56a");
-  skin.addColorStop(0.38, "#e2b63a");
-  skin.addColorStop(0.72, "#c49222");
-  skin.addColorStop(1, "#6d4e10");
-  const limb = drawing.createLinearGradient(40, 0, 220, 0);
-  limb.addColorStop(0, "#d7ae3a");
-  limb.addColorStop(0.5, "#b8861c");
-  limb.addColorStop(1, "#6a4a10");
+  const skin = drawing.createLinearGradient(bodyX - 70, 70, bodyX + 80, 470);
+  skin.addColorStop(0, "#ffe27a");
+  skin.addColorStop(0.35, "#f0c84a");
+  skin.addColorStop(0.72, "#e0b033");
+  skin.addColorStop(1, "#b7841c");
+  const limb = "#efc44a";
+  const hand = "#6d675c";
+  const foot = "#5f584c";
 
+  drawing.fillStyle = foot;
+  drawing.beginPath();
+  drawing.ellipse(bodyX - (side ? 8 : 36) - swing * 6, 468, side ? 28 : 26, 16, side ? -0.2 : -0.08, 0, Math.PI * 2);
+  drawing.ellipse(bodyX + (side ? 34 : 36) + swing * 6, 470, side ? 30 : 26, 16, side ? 0.15 : 0.08, 0, Math.PI * 2);
+  drawing.fill();
   drawing.fillStyle = limb;
   drawing.beginPath();
-  drawing.ellipse(bodyX - (side ? 18 : 34) - swing * 7, 448 + bounce * 0.3, 22, 34, -0.18, 0, Math.PI * 2);
-  drawing.ellipse(bodyX + (side ? 28 : 34) + swing * 7, 448 + bounce * 0.3, 22, 34, 0.18, 0, Math.PI * 2);
-  drawing.fill();
-  drawing.fillStyle = "#8a6414";
-  drawing.beginPath();
-  drawing.ellipse(bodyX - (side ? 22 : 38) - swing * 7, 474, 20, 12, 0, 0, Math.PI * 2);
-  drawing.ellipse(bodyX + (side ? 32 : 38) + swing * 7, 474, 20, 12, 0, 0, Math.PI * 2);
+  drawing.ellipse(bodyX - (side ? 6 : 34) - swing * 6, 438 + bounce * 0.2, 18, 32, 0.05, 0, Math.PI * 2);
+  drawing.ellipse(bodyX + (side ? 30 : 34) + swing * 6, 440 + bounce * 0.2, 18, 32, -0.04, 0, Math.PI * 2);
   drawing.fill();
 
-  if (back || side) {
-    drawing.fillStyle = "#d4a62c";
+  if (side || back) {
+    drawing.fillStyle = "#e6b83a";
     drawing.beginPath();
-    drawing.moveTo(bodyX - (side ? 58 : 18), bodyY + 28);
-    drawing.quadraticCurveTo(bodyX - (side ? 92 : 46), bodyY + 78, bodyX - (side ? 70 : 8), bodyY + 108);
-    drawing.quadraticCurveTo(bodyX - (side ? 48 : -8), bodyY + 62, bodyX - (side ? 36 : 10), bodyY + 36);
+    drawing.moveTo(bodyX - (side ? 62 : 16), 318 + bounce);
+    drawing.quadraticCurveTo(bodyX - (side ? 98 : 42), 352 + bounce, bodyX - (side ? 78 : 10), 392 + bounce);
+    drawing.quadraticCurveTo(bodyX - (side ? 52 : -6), 356 + bounce, bodyX - (side ? 40 : 8), 322 + bounce);
     drawing.closePath();
     drawing.fill();
   }
 
   drawing.fillStyle = skin;
   drawing.beginPath();
-  drawing.ellipse(bodyX, bodyY, side ? 78 : 92, 118, 0, 0, Math.PI * 2);
-  drawing.fill();
-
-  const belly = drawing.createRadialGradient(bodyX - 8, bodyY + 18 + bellyJiggle, 8, bodyX, bodyY + 24, 78);
-  belly.addColorStop(0, "#f6e7b0");
-  belly.addColorStop(0.55, "#ead48a");
-  belly.addColorStop(1, "rgba(196,146,34,0)");
-  drawing.fillStyle = belly;
-  drawing.beginPath();
-  drawing.ellipse(bodyX + (side ? 10 : 0), bodyY + 22 + bellyJiggle, side ? 46 : 62, 72, 0, 0, Math.PI * 2);
-  drawing.fill();
-
-  const armSwing = swing * 10;
-  drawing.fillStyle = limb;
-  drawing.beginPath();
-  drawing.ellipse(bodyX - (side ? 52 : 86), bodyY - 18 + armSwing, 18, 42, 0.45, 0, Math.PI * 2);
-  drawing.ellipse(bodyX + (side ? 58 : 86), bodyY - 8 - armSwing, 18, 44, -0.4, 0, Math.PI * 2);
-  drawing.fill();
-  drawing.fillStyle = "#c49222";
-  drawing.beginPath();
-  drawing.ellipse(bodyX - (side ? 62 : 96), bodyY + 18 + armSwing, 14, 12, 0, 0, Math.PI * 2);
-  drawing.ellipse(bodyX + (side ? 68 : 96), bodyY + 28 - armSwing, 14, 12, 0, 0, Math.PI * 2);
-  drawing.fill();
-
-  if (!back) {
-    drawing.fillStyle = "#1a1610";
-    drawing.fillRect(bodyX + 28, bodyY - 36, 28, 22);
-    drawing.strokeStyle = "#8d8468";
-    drawing.globalAlpha = 0.55;
-    drawing.lineWidth = 2;
-    drawing.strokeRect(bodyX + 28, bodyY - 36, 28, 22);
-    drawing.globalAlpha = 1;
-    drawing.fillStyle = "#a83b32";
-    drawing.fillRect(bodyX + 48, bodyY - 30, 5, 5);
-    drawing.fillStyle = "rgba(201,56,45,.3)";
-    drawing.beginPath();
-    drawing.arc(bodyX + 50.5, bodyY - 27.5, 9, 0, Math.PI * 2);
-    drawing.fill();
-  }
-
-  const head = drawing.createRadialGradient(headX - 22, headY - 28, 10, headX, headY, 92);
-  head.addColorStop(0, "#f6dc78");
-  head.addColorStop(0.45, "#e4b83c");
-  head.addColorStop(1, "#8a6414");
-  drawing.fillStyle = head;
-  drawing.beginPath();
-  drawing.ellipse(headX, headY, side ? 70 : 82, 78, 0, 0, Math.PI * 2);
-  drawing.fill();
-
-  if (!back) {
-    const eyeY = headY - 8;
-    const leftEyeX = headX - (side ? 8 : 28);
-    const rightEyeX = headX + (side ? 28 : 30);
-    for (const [eyeX, scale] of [[leftEyeX, side ? 0.78 : 1], [rightEyeX, 1]]) {
-      drawing.fillStyle = "#f4f1d8";
-      drawing.beginPath();
-      drawing.ellipse(eyeX, eyeY, 22 * scale, 26 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      const iris = drawing.createRadialGradient(eyeX - 3, eyeY - 4, 2, eyeX, eyeY, 16 * scale);
-      iris.addColorStop(0, "#b7f07a");
-      iris.addColorStop(0.45, "#3f9a38");
-      iris.addColorStop(1, "#163d16");
-      drawing.fillStyle = iris;
-      drawing.beginPath();
-      drawing.ellipse(eyeX, eyeY + 1, 14 * scale, 17 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "#071207";
-      drawing.beginPath();
-      drawing.ellipse(eyeX + 1, eyeY + 2, 6.2 * scale, 8.4 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "rgba(255,255,240,.88)";
-      drawing.beginPath();
-      drawing.ellipse(eyeX - 5 * scale, eyeY - 6 * scale, 4.2 * scale, 5.2 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-    }
-    drawing.fillStyle = "rgba(92,58,12,.55)";
-    drawing.beginPath();
-    drawing.ellipse(headX + (side ? 16 : 2), headY + 28, side ? 10 : 16, 7, 0, 0, Math.PI * 2);
-    drawing.fill();
-    drawing.strokeStyle = "rgba(92,58,12,.45)";
-    drawing.lineWidth = 3;
-    drawing.beginPath();
-    drawing.moveTo(headX - (side ? 4 : 18), headY + 42);
-    drawing.quadraticCurveTo(headX + (side ? 14 : 2), headY + 50, headX + (side ? 28 : 20), headY + 41);
-    drawing.stroke();
+  if (side) {
+    drawing.moveTo(bodyX - 18, 92 + bounce);
+    drawing.bezierCurveTo(bodyX + 28, 78 + bounce, bodyX + 62, 118 + bounce, bodyX + 58, 168 + bounce);
+    drawing.bezierCurveTo(bodyX + 78, 230 + bounce, bodyX + 86, 310 + bounce, bodyX + 70, 372 + bounce);
+    drawing.bezierCurveTo(bodyX + 52, 430 + bounce, bodyX + 8, 452 + bounce, bodyX - 28, 430 + bounce);
+    drawing.bezierCurveTo(bodyX - 78, 400 + bounce, bodyX - 92, 320 + bounce, bodyX - 78, 250 + bounce);
+    drawing.bezierCurveTo(bodyX - 70, 180 + bounce, bodyX - 52, 118 + bounce, bodyX - 18, 92 + bounce);
   } else {
-    drawing.fillStyle = "rgba(122,86,18,.18)";
-    drawing.beginPath();
-    drawing.ellipse(headX, headY + 18, 22, 10, 0, 0, Math.PI * 2);
-    drawing.fill();
+    drawing.moveTo(bodyX, 78 + bounce);
+    drawing.bezierCurveTo(bodyX + 46, 78 + bounce, bodyX + 70, 112 + bounce, bodyX + 68, 158 + bounce);
+    drawing.bezierCurveTo(bodyX + 96, 214 + bounce, bodyX + 104, 300 + bounce, bodyX + 88, 368 + bounce);
+    drawing.bezierCurveTo(bodyX + 70, 430 + bounce, bodyX + 28, 456 + bounce, bodyX, 458 + bounce);
+    drawing.bezierCurveTo(bodyX - 28, 456 + bounce, bodyX - 70, 430 + bounce, bodyX - 88, 368 + bounce);
+    drawing.bezierCurveTo(bodyX - 104, 300 + bounce, bodyX - 96, 214 + bounce, bodyX - 68, 158 + bounce);
+    drawing.bezierCurveTo(bodyX - 70, 112 + bounce, bodyX - 46, 78 + bounce, bodyX, 78 + bounce);
   }
-
-  const flashlightX = bodyX + (side ? 52 : 78) - armSwing;
-  const flashlightY = bodyY + 18 - armSwing;
-  drawing.fillStyle = "#17140f";
-  drawing.beginPath();
-  drawing.moveTo(flashlightX, flashlightY);
-  drawing.lineTo(flashlightX + 38, flashlightY);
-  drawing.quadraticCurveTo(flashlightX + 44, flashlightY, flashlightX + 44, flashlightY + 8);
-  drawing.quadraticCurveTo(flashlightX + 44, flashlightY + 16, flashlightX + 38, flashlightY + 16);
-  drawing.lineTo(flashlightX, flashlightY + 16);
-  drawing.quadraticCurveTo(flashlightX - 6, flashlightY + 16, flashlightX - 6, flashlightY + 8);
-  drawing.quadraticCurveTo(flashlightX - 6, flashlightY, flashlightX, flashlightY);
   drawing.closePath();
   drawing.fill();
-  drawing.strokeStyle = "#c8c09a";
-  drawing.globalAlpha = 0.62;
+
+  if (!back) {
+    const belly = drawing.createRadialGradient(
+      bodyX + (side ? 18 : 0) - 8,
+      318 + bounce + bellyJiggle,
+      10,
+      bodyX + (side ? 16 : 0),
+      332 + bounce + bellyJiggle,
+      78
+    );
+    belly.addColorStop(0, "#f8efc8");
+    belly.addColorStop(0.62, "#f0e2a8");
+    belly.addColorStop(1, "rgba(232,196,90,0)");
+    drawing.fillStyle = belly;
+    drawing.beginPath();
+    drawing.ellipse(
+      bodyX + (side ? 18 : 0),
+      332 + bounce + bellyJiggle,
+      side ? 48 : 62,
+      78,
+      0,
+      0,
+      Math.PI * 2
+    );
+    drawing.fill();
+  }
+
+  const armSwing = swing * 8;
+  drawing.fillStyle = limb;
+  drawing.beginPath();
+  if (side) {
+    drawing.ellipse(bodyX + 8, 292 + bounce + armSwing, 18, 52, 0.9, 0, Math.PI * 2);
+    drawing.ellipse(bodyX + 46, 318 + bounce - armSwing, 16, 40, -0.35, 0, Math.PI * 2);
+  } else {
+    drawing.ellipse(bodyX - 62, 286 + bounce + armSwing, 18, 54, 0.72, 0, Math.PI * 2);
+    drawing.ellipse(bodyX + 62, 286 + bounce - armSwing, 18, 54, -0.72, 0, Math.PI * 2);
+  }
+  drawing.fill();
+  drawing.fillStyle = hand;
+  drawing.beginPath();
+  if (side) {
+    drawing.ellipse(bodyX + 28, 338 + bounce + armSwing, 14, 12, 0.2, 0, Math.PI * 2);
+    drawing.ellipse(bodyX + 58, 348 + bounce - armSwing, 13, 11, -0.15, 0, Math.PI * 2);
+  } else {
+    drawing.ellipse(bodyX - 48, 332 + bounce + armSwing, 15, 12, 0.25, 0, Math.PI * 2);
+    drawing.ellipse(bodyX + 48, 332 + bounce - armSwing, 15, 12, -0.25, 0, Math.PI * 2);
+  }
+  drawing.fill();
+
+  if (!back) {
+    drawing.fillStyle = "#2a261c";
+    drawing.fillRect(bodyX + (side ? 8 : 22), 248 + bounce, 26, 18);
+    drawing.fillStyle = "#c44538";
+    drawing.fillRect(bodyX + (side ? 26 : 40), 253 + bounce, 5, 5);
+    drawing.fillStyle = "rgba(201,56,45,.28)";
+    drawing.beginPath();
+    drawing.arc(bodyX + (side ? 28.5 : 42.5), 255.5 + bounce, 8, 0, Math.PI * 2);
+    drawing.fill();
+  }
+
+  if (!back) {
+    const eyeY = 148 + bounce;
+    const eyes = side
+      ? [[bodyX + 18, 0.92]]
+      : [[bodyX - 26, 1], [bodyX + 28, 1]];
+    for (const [eyeX, scale] of eyes) {
+      drawing.fillStyle = "#f7f3d4";
+      drawing.beginPath();
+      drawing.ellipse(eyeX, eyeY, 20 * scale, 23 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "#d7ef9a";
+      drawing.beginPath();
+      drawing.ellipse(eyeX, eyeY + 1, 15 * scale, 17 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      const iris = drawing.createRadialGradient(eyeX - 2, eyeY - 2, 1, eyeX, eyeY, 13 * scale);
+      iris.addColorStop(0, "#8fd15a");
+      iris.addColorStop(0.55, "#3f9a32");
+      iris.addColorStop(1, "#1d5a1c");
+      drawing.fillStyle = iris;
+      drawing.beginPath();
+      drawing.ellipse(eyeX, eyeY + 1, 12 * scale, 14 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "#10140c";
+      drawing.beginPath();
+      drawing.ellipse(eyeX + 1, eyeY + 2, 5.4 * scale, 6.6 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+      drawing.fillStyle = "rgba(255,255,245,.92)";
+      drawing.beginPath();
+      drawing.ellipse(eyeX - 4 * scale, eyeY - 5 * scale, 3.4 * scale, 4.2 * scale, 0, 0, Math.PI * 2);
+      drawing.fill();
+    }
+    drawing.fillStyle = "#c9a24a";
+    drawing.beginPath();
+    drawing.ellipse(bodyX + (side ? 28 : 0), 176 + bounce, side ? 7 : 9, 5, 0, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.fillStyle = "#5a4630";
+    drawing.beginPath();
+    drawing.ellipse(bodyX + (side ? 26 : -3), 176 + bounce, 1.6, 1.3, 0, 0, Math.PI * 2);
+    drawing.ellipse(bodyX + (side ? 31 : 4), 176 + bounce, 1.6, 1.3, 0, 0, Math.PI * 2);
+    drawing.fill();
+    drawing.strokeStyle = "rgba(120,78,24,.55)";
+    drawing.lineWidth = 2.4;
+    drawing.beginPath();
+    drawing.moveTo(bodyX + (side ? 16 : -12), 190 + bounce);
+    drawing.quadraticCurveTo(bodyX + (side ? 28 : 0), 198 + bounce, bodyX + (side ? 38 : 12), 190 + bounce);
+    drawing.stroke();
+  }
+
+  const flashlightX = bodyX + (side ? 58 : 78) - armSwing;
+  const flashlightY = 300 + bounce - armSwing;
+  drawing.fillStyle = "#1a1712";
+  drawing.fillRect(flashlightX, flashlightY, 34, 12);
+  drawing.strokeStyle = "#d8d0a8";
   drawing.lineWidth = 2;
   drawing.beginPath();
-  drawing.ellipse(flashlightX + 38, flashlightY + 8, 6, 8, 0, 0, Math.PI * 2);
+  drawing.ellipse(flashlightX + 34, flashlightY + 6, 5, 7, 0, 0, Math.PI * 2);
   drawing.stroke();
-  drawing.globalAlpha = 1;
 
-  for (let index = 0; index < 280; index += 1) {
+  for (let index = 0; index < 220; index += 1) {
     const x = (index * 73) % 256;
     const y = (index * 137) % 512;
-    drawing.fillStyle = index % 3 ? "rgba(255,236,170,.03)" : "rgba(0,0,0,.07)";
+    drawing.fillStyle = index % 3 ? "rgba(255,236,170,.025)" : "rgba(0,0,0,.05)";
     drawing.fillRect(x, y, 1, 1);
   }
 
   const lamp = back
-    ? { x: flashlightX + 36, y: flashlightY + 8, visible: false, intensity: 0.08 }
-    : { x: flashlightX + 38, y: flashlightY + 8, visible: true, intensity: 1 };
-  const radio = back ? { x: bodyX - 36, y: bodyY - 20 } : { x: bodyX + 42, y: bodyY - 28 };
+    ? { x: flashlightX + 32, y: flashlightY + 6, visible: false, intensity: 0.08 }
+    : { x: Math.min(250, flashlightX + 34), y: flashlightY + 6, visible: true, intensity: 1 };
+  const radio = back
+    ? { x: bodyX - 28, y: 250 + bounce }
+    : { x: bodyX + (side ? 28 : 42), y: 255 + bounce };
   return {
     canvas,
     width: canvas.width,
@@ -850,197 +871,123 @@ function createGuardSprites() {
   };
 }
 
-/* 合成近距離驚嚇臉：學生保留蒼白人臉細節，教官改為貼臉奶龍 */
+/* 合成近距離驚嚇用的蒼白臉孔，保留空洞眼窩與張開的嘴 */
 function createRearFaceSprites() {
-  const addGrain = (drawing, tint) => {
-    for (let index = 0; index < 1650; index += 1) {
-      const x = ((index * 131) % 384) - 192;
-      const y = ((index * 197) % 384) - 192;
-      drawing.fillStyle = index % 4 ? tint : "rgba(0,0,0,.07)";
-      drawing.fillRect(x, y, 1.2, 1.2);
-    }
-  };
-
-  const createStudentFace = () => {
+  const createFace = (instructor) => {
     const canvas = document.createElement("canvas");
     canvas.width = 384;
     canvas.height = 384;
     const drawing = canvas.getContext("2d");
     drawing.translate(192, 192);
-    drawing.rotate(0.06);
-
-    drawing.fillStyle = "#12110f";
+    drawing.rotate(instructor ? -0.025 : 0.075);
+    const halo = drawing.createRadialGradient(-34, -72, 15, 0, 0, 230);
+    halo.addColorStop(0, "#d5d8d0");
+    halo.addColorStop(0.28, "#8b9188");
+    halo.addColorStop(0.68, "#2a302b");
+    halo.addColorStop(1, "#070907");
+    drawing.fillStyle = halo;
     drawing.beginPath();
-    drawing.moveTo(-128, -86);
-    drawing.bezierCurveTo(-146, -176, -62, -214, 8, -206);
-    drawing.bezierCurveTo(92, -214, 156, -158, 148, -62);
-    drawing.bezierCurveTo(168, 18, 142, 86, 118, 128);
-    drawing.lineTo(-124, 118);
-    drawing.bezierCurveTo(-156, 54, -162, -18, -128, -86);
+    drawing.moveTo(-137, -130);
+    drawing.bezierCurveTo(-111, -181, -51, -193, 13, -178);
+    drawing.bezierCurveTo(107, -175, 150, -101, 143, -13);
+    drawing.bezierCurveTo(137, 69, 119, 153, 66, 185);
+    drawing.bezierCurveTo(13, 216, -84, 190, -120, 122);
+    drawing.bezierCurveTo(-157, 55, -171, -65, -137, -130);
     drawing.fill();
 
-    const skin = drawing.createRadialGradient(-28, -48, 12, 0, 8, 188);
-    skin.addColorStop(0, "#e7ddd0");
-    skin.addColorStop(0.32, "#c4b6a6");
-    skin.addColorStop(0.68, "#7d7268");
-    skin.addColorStop(1, "#2a241f");
-    drawing.fillStyle = skin;
+    const cheek = drawing.createRadialGradient(-39, 8, 8, -20, 14, 146);
+    cheek.addColorStop(0, "rgba(210,216,207,.34)");
+    cheek.addColorStop(0.38, "rgba(140,148,138,.12)");
+    cheek.addColorStop(1, "rgba(0,0,0,.42)");
+    drawing.fillStyle = cheek;
     drawing.beginPath();
-    drawing.moveTo(-118, -92);
-    drawing.bezierCurveTo(-132, -168, -48, -188, 10, -180);
-    drawing.bezierCurveTo(86, -186, 138, -132, 132, -58);
-    drawing.bezierCurveTo(146, 22, 128, 92, 86, 148);
-    drawing.bezierCurveTo(28, 196, -62, 176, -108, 118);
-    drawing.bezierCurveTo(-148, 58, -154, -18, -118, -92);
+    drawing.moveTo(-126, -83);
+    drawing.bezierCurveTo(-79, -111, 28, -117, 124, -62);
+    drawing.lineTo(105, 106);
+    drawing.bezierCurveTo(36, 164, -57, 150, -119, 87);
+    drawing.closePath();
     drawing.fill();
 
-    drawing.fillStyle = "rgba(92,28,28,.18)";
-    drawing.beginPath();
-    drawing.ellipse(-62, 28, 28, 16, -0.2, 0, Math.PI * 2);
-    drawing.ellipse(68, 34, 24, 14, 0.18, 0, Math.PI * 2);
-    drawing.fill();
-
-    drawing.strokeStyle = "rgba(70,42,38,.28)";
-    drawing.lineWidth = 1.4;
-    for (const [x1, y1, x2, y2] of [
-      [-92, -18, -70, 22], [-78, -8, -58, 36], [74, -12, 96, 28], [86, 4, 104, 40]
-    ]) {
+    if (instructor) {
+      const hat = drawing.createLinearGradient(0, -210, 0, -94);
+      hat.addColorStop(0, "#495148");
+      hat.addColorStop(0.42, "#1b211c");
+      hat.addColorStop(1, "#080b09");
+      drawing.fillStyle = hat;
       drawing.beginPath();
-      drawing.moveTo(x1, y1);
-      drawing.quadraticCurveTo((x1 + x2) / 2 + 4, (y1 + y2) / 2, x2, y2);
+      drawing.moveTo(-160, -115);
+      drawing.bezierCurveTo(-143, -213, -82, -231, 0, -226);
+      drawing.bezierCurveTo(86, -230, 148, -199, 161, -116);
+      drawing.quadraticCurveTo(0, -147, -160, -115);
+      drawing.fill();
+      drawing.strokeStyle = "rgba(210,220,207,.34)";
+      drawing.lineWidth = 4;
+      drawing.beginPath();
+      drawing.moveTo(-161, -115);
+      drawing.quadraticCurveTo(0, -151, 161, -116);
       drawing.stroke();
+      drawing.fillStyle = "rgba(218,227,217,.46)";
+      drawing.beginPath();
+      drawing.arc(0, -165, 9, 0, Math.PI * 2);
+      drawing.fill();
     }
 
-    for (const [x, y, scale, tilt] of [[-58, -22, 1, -0.12], [56, -16, 0.92, 0.1]]) {
-      drawing.fillStyle = "#2a211c";
-      drawing.beginPath();
-      drawing.ellipse(x, y - 18, 42 * scale, 16 * scale, tilt, Math.PI, Math.PI * 2);
-      drawing.fill();
-      const socket = drawing.createRadialGradient(x, y, 4, x, y, 52);
-      socket.addColorStop(0, "#1a1210");
-      socket.addColorStop(0.62, "#0b0908");
-      socket.addColorStop(1, "rgba(12,10,9,0)");
+    for (const [x, y, scale] of [[-62, -28, 1], [54, -20, 0.86]]) {
+      const socket = drawing.createRadialGradient(x, y, 2, x, y, 64);
+      socket.addColorStop(0, "#000000");
+      socket.addColorStop(0.55, "#070908");
+      socket.addColorStop(1, "rgba(9,12,10,0)");
       drawing.fillStyle = socket;
       drawing.beginPath();
-      drawing.ellipse(x, y, 48 * scale, 34 * scale, tilt, 0, Math.PI * 2);
+      drawing.ellipse(x, y, 64, 46, x < 0 ? -0.08 : 0.1, 0, Math.PI * 2);
       drawing.fill();
-      drawing.fillStyle = "#efe6dc";
+      drawing.fillStyle = "#e8efe8";
+      drawing.globalAlpha = 0.9;
       drawing.beginPath();
-      drawing.ellipse(x, y + 1, 28 * scale, 18 * scale, tilt, 0, Math.PI * 2);
+      drawing.ellipse(x + (x < 0 ? 6 : -5), y + 2, 5.2 * scale, 6.4 * scale, 0, 0, Math.PI * 2);
       drawing.fill();
-      drawing.strokeStyle = "rgba(140,36,36,.45)";
-      drawing.lineWidth = 1;
+      drawing.fillStyle = "#050706";
       drawing.beginPath();
-      drawing.moveTo(x - 16 * scale, y + 2);
-      drawing.lineTo(x - 4 * scale, y - 2);
-      drawing.moveTo(x + 8 * scale, y + 4);
-      drawing.lineTo(x + 18 * scale, y);
-      drawing.stroke();
-      const iris = drawing.createRadialGradient(x - 2, y - 2, 1, x, y + 1, 12 * scale);
-      iris.addColorStop(0, "#6d7a72");
-      iris.addColorStop(0.55, "#2c3330");
-      iris.addColorStop(1, "#0c0e0d");
-      drawing.fillStyle = iris;
-      drawing.beginPath();
-      drawing.ellipse(x + (x < 0 ? 3 : -2), y + 1, 11 * scale, 12 * scale, 0, 0, Math.PI * 2);
+      drawing.ellipse(x + (x < 0 ? 7 : -4), y + 3, 2.1 * scale, 2.8 * scale, 0, 0, Math.PI * 2);
       drawing.fill();
-      drawing.fillStyle = "#050505";
-      drawing.beginPath();
-      drawing.ellipse(x + (x < 0 ? 4 : -1), y + 2, 4.4 * scale, 5.6 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "rgba(255,248,240,.82)";
-      drawing.beginPath();
-      drawing.ellipse(x - 4 * scale, y - 4 * scale, 2.6 * scale, 3.1 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.strokeStyle = "rgba(40,28,24,.7)";
-      drawing.lineWidth = 2.4;
-      drawing.beginPath();
-      drawing.ellipse(x, y - 2, 30 * scale, 16 * scale, tilt, Math.PI * 1.05, Math.PI * 1.95);
-      drawing.stroke();
+      drawing.globalAlpha = 1;
     }
 
-    drawing.strokeStyle = "rgba(70,52,44,.55)";
-    drawing.lineWidth = 3;
-    drawing.beginPath();
-    drawing.moveTo(-96, -52);
-    drawing.quadraticCurveTo(-58, -64, -24, -50);
-    drawing.moveTo(22, -48);
-    drawing.quadraticCurveTo(62, -62, 98, -44);
-    drawing.stroke();
-
-    const nose = drawing.createLinearGradient(-16, -8, 20, 72);
-    nose.addColorStop(0, "rgba(232,220,206,.42)");
-    nose.addColorStop(0.5, "rgba(150,132,118,.2)");
-    nose.addColorStop(1, "rgba(28,20,16,.62)");
+    const nose = drawing.createLinearGradient(-18, -15, 23, 75);
+    nose.addColorStop(0, "rgba(220,227,218,.36)");
+    nose.addColorStop(0.48, "rgba(150,160,148,.18)");
+    nose.addColorStop(1, "rgba(7,10,8,.6)");
     drawing.fillStyle = nose;
     drawing.beginPath();
-    drawing.moveTo(-8, 2);
-    drawing.bezierCurveTo(-18, 34, -28, 62, -16, 74);
-    drawing.quadraticCurveTo(2, 82, 18, 70);
-    drawing.bezierCurveTo(8, 48, 10, 18, 8, 4);
+    drawing.moveTo(-12, -6);
+    drawing.bezierCurveTo(-20, 31, -42, 68, -22, 76);
+    drawing.quadraticCurveTo(2, 83, 20, 69);
+    drawing.bezierCurveTo(4, 42, 9, 12, 8, -2);
     drawing.closePath();
-    drawing.fill();
-    drawing.fillStyle = "#2a1c18";
-    drawing.beginPath();
-    drawing.ellipse(-8, 70, 5, 3.4, -0.3, 0, Math.PI * 2);
-    drawing.ellipse(10, 69, 5, 3.4, 0.3, 0, Math.PI * 2);
     drawing.fill();
 
-    drawing.fillStyle = "#1a0c0c";
+    drawing.fillStyle = "#050706";
     drawing.beginPath();
-    drawing.moveTo(-42, 104);
-    drawing.quadraticCurveTo(-8, 92, 40, 106);
-    drawing.quadraticCurveTo(48, 138, 8, 154);
-    drawing.quadraticCurveTo(-36, 146, -46, 118);
-    drawing.closePath();
+    drawing.ellipse(2, 118, 46, 34, 0.04, 0, Math.PI * 2);
     drawing.fill();
-    drawing.fillStyle = "#d8cfc4";
-    drawing.fillRect(-28, 108, 9, 12);
-    drawing.fillRect(-16, 107, 9, 13);
-    drawing.fillRect(-4, 108, 9, 12);
-    drawing.fillRect(8, 109, 9, 11);
-    drawing.fillRect(20, 110, 8, 10);
-    drawing.fillStyle = "#6a2424";
+    drawing.fillStyle = "rgba(48,18,18,.72)";
     drawing.beginPath();
-    drawing.ellipse(2, 136, 22, 12, 0.05, 0, Math.PI * 2);
+    drawing.ellipse(2, 128, 28, 16, 0.04, 0, Math.PI * 2);
     drawing.fill();
-    drawing.strokeStyle = "rgba(90,48,44,.55)";
+    drawing.strokeStyle = "rgba(210,216,207,.22)";
     drawing.lineWidth = 3;
     drawing.beginPath();
-    drawing.moveTo(-40, 104);
-    drawing.quadraticCurveTo(0, 94, 42, 106);
+    drawing.moveTo(-38, 96);
+    drawing.quadraticCurveTo(2, 88, 42, 98);
     drawing.stroke();
-
-    drawing.fillStyle = "#161310";
+    drawing.strokeStyle = "rgba(186,196,184,.16)";
+    drawing.lineWidth = 2;
     drawing.beginPath();
-    drawing.moveTo(-132, -58);
-    drawing.bezierCurveTo(-158, -168, -70, -214, 4, -204);
-    drawing.bezierCurveTo(86, -220, 158, -162, 146, -62);
-    drawing.quadraticCurveTo(118, -118, 62, -128);
-    drawing.quadraticCurveTo(18, -148, -28, -126);
-    drawing.quadraticCurveTo(-86, -112, -132, -58);
-    drawing.fill();
-    drawing.beginPath();
-    drawing.moveTo(-118, -70);
-    drawing.quadraticCurveTo(-96, -28, -108, 36);
-    drawing.quadraticCurveTo(-86, -8, -92, -78);
-    drawing.fill();
-    drawing.beginPath();
-    drawing.moveTo(124, -64);
-    drawing.quadraticCurveTo(108, -18, 122, 48);
-    drawing.quadraticCurveTo(96, -4, 102, -74);
-    drawing.fill();
-    drawing.fillStyle = "#221c18";
-    drawing.beginPath();
-    drawing.moveTo(-78, -132);
-    drawing.quadraticCurveTo(-42, -92, -18, -118);
-    drawing.quadraticCurveTo(-48, -108, -78, -132);
-    drawing.fill();
-    drawing.beginPath();
-    drawing.moveTo(18, -136);
-    drawing.quadraticCurveTo(52, -96, 86, -122);
-    drawing.quadraticCurveTo(48, -112, 18, -136);
-    drawing.fill();
+    drawing.moveTo(-113, 12);
+    drawing.quadraticCurveTo(-78, 4, -52, 16);
+    drawing.moveTo(39, 13);
+    drawing.quadraticCurveTo(83, 0, 118, 19);
+    drawing.stroke();
 
     const edge = drawing.createRadialGradient(0, -12, 97, 0, 0, 218);
     edge.addColorStop(0, "rgba(0,0,0,0)");
@@ -1048,91 +995,15 @@ function createRearFaceSprites() {
     edge.addColorStop(1, "rgba(0,0,0,.88)");
     drawing.fillStyle = edge;
     drawing.fillRect(-192, -192, 384, 384);
-    addGrain(drawing, "rgba(236,226,214,.028)");
-    return canvas;
-  };
-
-  const createInstructorFace = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 384;
-    canvas.height = 384;
-    const drawing = canvas.getContext("2d");
-    drawing.translate(192, 192);
-    drawing.rotate(-0.03);
-
-    const skin = drawing.createRadialGradient(-30, -50, 16, 0, 10, 210);
-    skin.addColorStop(0, "#f6dc78");
-    skin.addColorStop(0.38, "#e0b43a");
-    skin.addColorStop(0.72, "#b8861c");
-    skin.addColorStop(1, "#4a340c");
-    drawing.fillStyle = skin;
-    drawing.beginPath();
-    drawing.ellipse(0, 8, 168, 176, 0, 0, Math.PI * 2);
-    drawing.fill();
-
-    const bellyHint = drawing.createRadialGradient(0, 118, 8, 0, 128, 90);
-    bellyHint.addColorStop(0, "rgba(246,231,176,.55)");
-    bellyHint.addColorStop(1, "rgba(224,180,58,0)");
-    drawing.fillStyle = bellyHint;
-    drawing.beginPath();
-    drawing.ellipse(0, 128, 78, 52, 0, 0, Math.PI * 2);
-    drawing.fill();
-
-    for (const [x, y, scale] of [[-58, -18, 1], [60, -12, 0.96]]) {
-      drawing.fillStyle = "#f7f2d8";
-      drawing.beginPath();
-      drawing.ellipse(x, y, 52 * scale, 60 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      const iris = drawing.createRadialGradient(x - 6, y - 8, 4, x, y, 36 * scale);
-      iris.addColorStop(0, "#c8f58a");
-      iris.addColorStop(0.42, "#3ea03a");
-      iris.addColorStop(1, "#123812");
-      drawing.fillStyle = iris;
-      drawing.beginPath();
-      drawing.ellipse(x, y + 2, 34 * scale, 40 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "#061006";
-      drawing.beginPath();
-      drawing.ellipse(x + 2, y + 4, 14 * scale, 18 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.fillStyle = "rgba(255,255,240,.9)";
-      drawing.beginPath();
-      drawing.ellipse(x - 12 * scale, y - 14 * scale, 8 * scale, 10 * scale, 0, 0, Math.PI * 2);
-      drawing.fill();
-      drawing.strokeStyle = "rgba(70,48,10,.45)";
-      drawing.lineWidth = 4;
-      drawing.beginPath();
-      drawing.ellipse(x, y, 52 * scale, 60 * scale, 0, 0, Math.PI * 2);
-      drawing.stroke();
+    for (let index = 0; index < 1650; index += 1) {
+      const x = ((index * 131) % 384) - 192;
+      const y = ((index * 197) % 384) - 192;
+      drawing.fillStyle = index % 4 ? "rgba(221,230,218,.025)" : "rgba(0,0,0,.07)";
+      drawing.fillRect(x, y, 1.2, 1.2);
     }
-
-    drawing.fillStyle = "rgba(92,58,12,.5)";
-    drawing.beginPath();
-    drawing.ellipse(2, 62, 22, 12, 0, 0, Math.PI * 2);
-    drawing.fill();
-    drawing.fillStyle = "#3a220c";
-    drawing.beginPath();
-    drawing.moveTo(-36, 92);
-    drawing.quadraticCurveTo(2, 78, 40, 94);
-    drawing.quadraticCurveTo(28, 132, 0, 138);
-    drawing.quadraticCurveTo(-30, 130, -36, 92);
-    drawing.fill();
-    drawing.fillStyle = "#6a2420";
-    drawing.beginPath();
-    drawing.ellipse(2, 118, 18, 10, 0, 0, Math.PI * 2);
-    drawing.fill();
-
-    const edge = drawing.createRadialGradient(0, -8, 110, 0, 0, 220);
-    edge.addColorStop(0, "rgba(0,0,0,0)");
-    edge.addColorStop(0.74, "rgba(0,0,0,.1)");
-    edge.addColorStop(1, "rgba(0,0,0,.86)");
-    drawing.fillStyle = edge;
-    drawing.fillRect(-192, -192, 384, 384);
-    addGrain(drawing, "rgba(255,236,170,.03)");
     return canvas;
   };
-
-  return { student: createStudentFace(), instructor: createInstructorFace() };
+  return { student: createFace(false), instructor: createFace(true) };
 }
 
 /* 依裝置尺寸配置離屏射線畫布與主畫布像素密度 */
@@ -1466,7 +1337,7 @@ function drawGuardSprite(horizon, focalLength) {
   const zoom = caughtSequenceTimer >= 0 ? 1 + caughtProgress * 2.4 : 1;
   const baseHeight = (focalLength * 1.82) / perpendicularDistance;
   const spriteHeight = baseHeight * zoom;
-  const spriteWidth = spriteHeight * 0.5;
+  const spriteWidth = spriteHeight * 0.68;
   const bottom = horizon + player.eyeHeight * focalLength / perpendicularDistance;
   const chestAnchor = bottom - baseHeight * 0.54;
   const top = chestAnchor - spriteHeight * 0.5;
@@ -2743,6 +2614,7 @@ function updateGame(delta) {
     audio.playSchoolBell("nearExit");
     schoolBellCooldown = GAME_CONFIG.schoolBellCooldown;
   }
+  if (tryExit()) return;
   const previousGuardState = guard.state;
   const currentlySeen = canGuardSeePlayer(guard, player);
   updateGuard(guard, player, delta);
@@ -2789,12 +2661,12 @@ function updateGame(delta) {
     spotEncounterTriggered = true;
     if (spotScareCooldown <= 0 && canGuardSeePlayer(guard, player)) triggerSpotScare();
   }
+  if (tryExit()) return;
+
   if (guard.state === "CAUGHT") {
     triggerCaughtSequence();
     return;
   }
-
-  if (tryExit()) return;
 
   if (player.moving) {
     footstepTimer += delta;
